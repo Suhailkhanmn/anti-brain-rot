@@ -1,0 +1,20 @@
+{
+  "name": "interlude-local",
+  "interface": {
+    "displayName": "Anti Brain Rot"
+  },
+  "plugins": [
+    {
+      "name": "interlude",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

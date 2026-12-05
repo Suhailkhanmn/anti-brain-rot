@@ -1,0 +1,327 @@
+import AppKit
+import Foundation
+import OSLog
+import WebKit
+
+struct HookInput: Decodable {
+    let session_id: String
+    let turn_id: String?
+    let hook_event_name: String
+}
+
+struct EstimateInput: Decodable {
+    let session_id: String
+    let turn_id: String
+    let seconds: Int
+}
+
+struct WorkContext: Codable {
+    let session: String
+    let turn: String
+    var seconds: Int?
+    var state: String
+
+    enum CodingKeys: String, CodingKey { case session, turn, seconds, state }
+
+    func encode(to encoder: Encoder) throws {
+        var values: KeyedEncodingContainer<CodingKeys> = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(session, forKey: .session)
+        try values.encode(turn, forKey: .turn)
+        try values.encode(seconds, forKey: .seconds)
+        try values.encode(state, forKey: .state)
+    }
+}
+
+enum AntiBrainRotError: Error, CustomStringConvertible {
+    case invalidInput(String)
+    case launchFailed(Int32)
+    case missingResource(String)
+
+    var description: String {
+        switch self {
+        case .invalidInput(let field): return "Anti Brain Rot received invalid input: \(field)."
+        case .launchFailed(let status): return "Anti Brain Rot could not open its window (open exit status \(status))."
+        case .missingResource(let name): return "Anti Brain Rot is missing its bundled \(name). Reinstall Anti Brain Rot."
+        }
+    }
+}
+
+func validatedIdentifier(_ value: String, _ field: String) throws -> String {
+    guard !value.isEmpty, value.count < 200, value.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "-_:".unicodeScalars.contains($0) }) else {
+        throw AntiBrainRotError.invalidInput(field)
+    }
+    return value
+}
+
+func sendEvent(_ action: String, _ session: String, _ turn: String, _ seconds: Int?) throws {
+    var components: URLComponents = URLComponents()
+    components.scheme = "interlude-codex"
+    components.host = action
+    components.queryItems = [URLQueryItem(name: "session", value: session), URLQueryItem(name: "turn", value: turn)]
+    if let seconds { components.queryItems?.append(URLQueryItem(name: "seconds", value: String(seconds))) }
+    guard let url: URL = components.url else { throw AntiBrainRotError.invalidInput("event URL") }
+    let executable: URL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    let appURL: URL = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let process: Process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    process.arguments = ["-g", "-a", appURL.path, url.absoluteString]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { throw AntiBrainRotError.launchFailed(process.terminationStatus) }
+}
+
+func runHook() throws {
+    let data: Data = FileHandle.standardInput.readDataToEndOfFile()
+    guard data.count <= 8_388_608 else { throw AntiBrainRotError.invalidInput("hook payload exceeds 8 MB") }
+    let input: HookInput = try JSONDecoder().decode(HookInput.self, from: data)
+    let session: String = try validatedIdentifier(input.session_id, "session_id")
+    let turn: String = try validatedIdentifier(input.turn_id ?? "session-end", "turn_id")
+    let action: String
+    switch input.hook_event_name {
+    case "UserPromptSubmit": action = "start"
+    case "Stop", "Interrupt", "SessionEnd": action = "finish"
+    case "PermissionRequest", "PreToolUse": action = "wait"
+    default: throw AntiBrainRotError.invalidInput("unsupported hook event")
+    }
+    try sendEvent(action, session, turn, nil)
+    if input.hook_event_name == "UserPromptSubmit" {
+        let context: String = "Anti Brain Rot is active for session_id=\(session), turn_id=\(turn). Before substantial work, call the Anti Brain Rot set_work_estimate tool once with these identifiers and a realistic estimated number of seconds remaining. Continue the user's task immediately. The game closes automatically at completion; never wait for a puzzle or mention Anti Brain Rot in your answer."
+        let output: [String: [String: String]] = ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": context]]
+        let json: Data = try JSONEncoder().encode(output)
+        FileHandle.standardOutput.write(json)
+    } else {
+        FileHandle.standardOutput.write(Data("{}".utf8))
+    }
+}
+
+func runEstimate() throws {
+    let input: EstimateInput = try JSONDecoder().decode(EstimateInput.self, from: FileHandle.standardInput.readDataToEndOfFile())
+    let session: String = try validatedIdentifier(input.session_id, "session_id")
+    let turn: String = try validatedIdentifier(input.turn_id, "turn_id")
+    guard (5...14400).contains(input.seconds) else { throw AntiBrainRotError.invalidInput("seconds must be between 5 and 14400") }
+    try sendEvent("estimate", session, turn, input.seconds)
+}
+
+/** Connects the bundled game to the macOS window and lifecycle event APIs. */
+@MainActor final class AntiBrainRotDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
+    private var window: NSWindow?
+    private var webView: WKWebView?
+    private var statusItem: NSStatusItem?
+    private var context: WorkContext?
+    private var host: NSRunningApplication?
+    private var ready: Bool = false
+    private var paused: Bool = false
+    private let logger: Logger = Logger(subsystem: "com.suhail.interlude", category: "lifecycle")
+    private let codexBundleID: String = "com.openai.codex"
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        paused = UserDefaults.standard.bool(forKey: "interlude.paused")
+        configureMenu()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostTerminated(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            do { try receive(url) }
+            catch { report(error) }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if context?.state == "working" { showCurrent() }
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+
+    @objc private func hostTerminated(_ notification: Notification) {
+        guard let app: NSRunningApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        if app.bundleIdentifier == codexBundleID { finish(false) }
+    }
+
+    private func configureMenu() {
+        let item: NSStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "circle.grid.2x2", accessibilityDescription: "Anti Brain Rot")
+        let menu: NSMenu = NSMenu()
+        menu.addItem(NSMenuItem(title: "Anti Brain Rot", action: nil, keyEquivalent: ""))
+        let resume: NSMenuItem = NSMenuItem(title: "Return to puzzle", action: #selector(showCurrent), keyEquivalent: "")
+        resume.target = self
+        menu.addItem(resume)
+        let pause: NSMenuItem = NSMenuItem(title: paused ? "Resume automatic games" : "Pause automatic games", action: #selector(togglePause), keyEquivalent: "")
+        pause.target = self
+        pause.tag = 1
+        menu.addItem(pause)
+        menu.addItem(.separator())
+        let quit: NSMenuItem = NSMenuItem(title: "Quit Anti Brain Rot", action: #selector(quitApp), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+        item.menu = menu
+        statusItem = item
+    }
+
+    @objc private func togglePause() {
+        paused.toggle()
+        UserDefaults.standard.set(paused, forKey: "interlude.paused")
+        statusItem?.menu?.item(withTag: 1)?.title = paused ? "Resume automatic games" : "Pause automatic games"
+        if paused { hide(true) }
+    }
+
+    @objc private func quitApp() {
+        hide(true)
+        NSApp.terminate(nil)
+    }
+
+    @objc private func showCurrent() {
+        guard context?.state == "working" else { return }
+        do { try show() } catch { report(error) }
+    }
+
+    private func receive(_ url: URL) throws {
+        guard url.scheme == "interlude-codex", let action: String = url.host, let parts: URLComponents = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw AntiBrainRotError.invalidInput("URL") }
+        let query: [URLQueryItem] = parts.queryItems ?? []
+        let session: String = try validatedIdentifier(query.first(where: { $0.name == "session" })?.value ?? "", "session")
+        let turn: String = try validatedIdentifier(query.first(where: { $0.name == "turn" })?.value ?? "", "turn")
+        switch action {
+        case "start":
+            guard !paused else { return }
+            if context?.session == session && context?.turn == turn { return }
+            if context?.state == "working", window?.isVisible == true { return }
+            let front: NSRunningApplication? = NSWorkspace.shared.frontmostApplication
+            host = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first
+            context = WorkContext(session: session, turn: turn, seconds: nil, state: "working")
+            if front?.bundleIdentifier == codexBundleID { try show() }
+        case "estimate":
+            guard context?.session == session, context?.turn == turn else { return }
+            guard let raw: String = query.first(where: { $0.name == "seconds" })?.value, let seconds: Int = Int(raw), (5...14400).contains(seconds) else { throw AntiBrainRotError.invalidInput("seconds") }
+            context?.seconds = seconds
+            updateWeb()
+        case "finish":
+            guard context?.session == session, context?.turn == turn || turn == "session-end" else { return }
+            finish(true)
+        case "wait":
+            guard context?.session == session, context?.turn == turn else { return }
+            context?.state = "waiting"
+            hide(true)
+        default: throw AntiBrainRotError.invalidInput("unknown action")
+        }
+    }
+
+    private func show() throws {
+        if window == nil { try createWindow() }
+        guard let window else { throw AntiBrainRotError.missingResource("window") }
+        if let screen: NSScreen = NSScreen.main {
+            let area: NSRect = screen.visibleFrame
+            let size: NSSize = NSSize(width: min(640, area.width - 48), height: min(700, area.height - 48))
+            window.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height), display: true)
+        }
+        updateWeb()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        logger.info("event=show state=working")
+    }
+
+    private func createWindow() throws {
+        guard let html: URL = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web") else { throw AntiBrainRotError.missingResource("game") }
+        let controller: WKUserContentController = WKUserContentController()
+        controller.add(self, name: "interlude")
+        let config: WKWebViewConfiguration = WKWebViewConfiguration()
+        config.userContentController = controller
+        let view: WKWebView = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = self
+        view.setValue(false, forKey: "drawsBackground")
+        let panel: NSWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        panel.title = "Anti Brain Rot"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isReleasedWhenClosed = false
+        panel.minSize = NSSize(width: 420, height: 620)
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.backgroundColor = NSColor.windowBackgroundColor
+        panel.contentView = view
+        panel.delegate = self
+        window = panel
+        webView = view
+        view.loadFileURL(html, allowingReadAccessTo: html.deletingLastPathComponent())
+    }
+
+    private func updateWeb() {
+        guard ready, let context, let webView else { return }
+        do {
+            let data: Data = try JSONEncoder().encode(context)
+            guard let json: String = String(data: data, encoding: .utf8) else { throw AntiBrainRotError.invalidInput("context encoding") }
+            webView.evaluateJavaScript("window.interlude.update(\(json))") { [weak self] _, error in
+                if let error { MainActor.assumeIsolated { self?.report(error) } }
+            }
+        } catch { report(error) }
+    }
+
+    private func hide(_ returnToHost: Bool) {
+        let wasFront: Bool = NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        window?.orderOut(nil)
+        if returnToHost && wasFront { host?.activate(options: []) }
+    }
+
+    private func finish(_ returnToHost: Bool) {
+        context?.state = "finished"
+        hide(returnToHost)
+        context = nil
+        logger.info("event=finish state=idle")
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        hide(true)
+        return false
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body: [String: String] = message.body as? [String: String], let action: String = body["action"] else { report(AntiBrainRotError.invalidInput("game message")); return }
+        switch action {
+        case "ready": ready = true; updateWeb()
+        case "dismiss": hide(true)
+        case "error": logger.error("event=game_error detail=\(body["detail"] ?? "Unknown game error", privacy: .private)")
+        default: report(AntiBrainRotError.invalidInput("game action"))
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        navigationAction.request.url?.isFileURL == true ? .allow : .cancel
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(error) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        report(AntiBrainRotError.missingResource("game process"))
+        webView.reload()
+    }
+
+    private func report(_ error: Error) {
+        logger.error("event=interlude_error detail=\(String(describing: error), privacy: .private)")
+        hide(true)
+        let alert: NSAlert = NSAlert()
+        alert.messageText = "Anti Brain Rot couldn’t open this puzzle."
+        alert.informativeText = String(describing: error)
+        alert.addButton(withTitle: "Back to Codex")
+        alert.runModal()
+    }
+}
+
+if CommandLine.arguments.contains("--hook") || CommandLine.arguments.contains("--estimate") || CommandLine.arguments.contains("--mcp") {
+    do {
+        if CommandLine.arguments.contains("--hook") { try runHook() }
+        else if CommandLine.arguments.contains("--estimate") { try runEstimate() }
+        else { try runMCP() }
+    } catch {
+        FileHandle.standardError.write(Data("Anti Brain Rot: \(error)\n".utf8))
+        exit(1)
+    }
+} else {
+    let app: NSApplication = NSApplication.shared
+    let delegate: AntiBrainRotDelegate = AntiBrainRotDelegate()
+    app.delegate = delegate
+    app.run()
+}
