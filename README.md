@@ -6,9 +6,11 @@ A little play while Codex works. Minimal brain games open during work, then show
 - Difficulty follows Codex’s approximate work duration.
 - Unfinished puzzles stay on your Mac.
 - No accounts, analytics, or network requests from the game.
-- Larger game boards, GitHub Primer light/dark palettes following your Mac’s appearance, and a saved **Quiet colors** preference.
+- All 19 built-in VS Code color palettes, a saved **Theme** picker, **System** appearance, and a separate **Quiet colors** preference.
 
 [Design principles and source review](docs/attention-friendly-design.md).
+
+Theme palettes come from [Microsoft VS Code 1.149.0](https://github.com/microsoft/vscode/tree/1.149.0/extensions), including registered defaults for omitted colors. Text and puzzle-control contrast is adapted for readability. Microsoft’s MIT notice is included in `LICENSES/microsoft-vscode.txt` and the app bundle.
 
 ## Install
 

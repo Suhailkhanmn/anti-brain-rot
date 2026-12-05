@@ -1,4 +1,5 @@
 import { gameForEstimate, makeLights, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights, type GameKind, type SequencePuzzle, type SudokuPuzzle } from "./games";
+import { themes, parseThemeSelection, type ThemeSelection } from "./themes";
 
 type NativeMessage = { action: "dismiss" | "ready" | "error"; detail?: string };
 type WorkContext = { session: string; turn: string; seconds: number | null; state: "working" | "waiting" | "finished" };
@@ -17,6 +18,7 @@ let lastStorageError: string | null = null;
 let colorMode: ColorMode = "playful";
 let dismissedReady: string | null = null;
 let announcedReady: string | null = null;
+let selectedTheme: ThemeSelection = "system";
 
 function native(message: NativeMessage): void {
   nativeWindow.webkit?.messageHandlers.interlude.postMessage(message);
@@ -34,6 +36,65 @@ function button(label: string, className: string, action: () => void): HTMLButto
   node.type = "button";
   node.addEventListener("click", action);
   return node;
+}
+
+function applyTheme(selection: ThemeSelection): void {
+  if (selection === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = selection;
+}
+
+function restoreTheme(): "ready" | "needs-reset" {
+  try {
+    selectedTheme = parseThemeSelection(localStorage.getItem("interlude.theme"));
+    applyTheme(selectedTheme);
+    return "ready";
+  } catch (error: unknown) {
+    const detail: string = error instanceof Error ? error.message : "The saved theme could not be read.";
+    native({ action: "error", detail });
+    const recovery: HTMLElement = element("main", "theme-recovery", "");
+    recovery.append(element("h1", "title", "Choose a theme to continue."), element("p", "description", detail), button("Use System theme", "next", (): void => {
+      chooseTheme("system");
+      root.classList.remove("recovering");
+      restoreColorMode();
+      native({ action: "ready" });
+    }), button("Back to Codex", "back", (): void => native({ action: "dismiss" })));
+    root.classList.add("recovering");
+    root.replaceChildren(recovery);
+    return "needs-reset";
+  }
+}
+
+function chooseTheme(selection: ThemeSelection): void {
+  selectedTheme = selection;
+  applyTheme(selection);
+  try { localStorage.setItem("interlude.theme", selection); }
+  catch (error: unknown) {
+    lastStorageError = "Your theme couldn’t be saved on this Mac.";
+    native({ action: "error", detail: error instanceof Error ? error.message : "Theme could not be saved" });
+  }
+  syncWorkState();
+}
+
+function themePicker(): HTMLLabelElement {
+  const label: HTMLLabelElement = element("label", "theme-picker", "Theme");
+  const select: HTMLSelectElement = element("select", "theme-choice", "");
+  const system: HTMLOptionElement = element("option", "", "System");
+  system.value = "system";
+  select.append(system);
+  for (const name of ["Dark", "Light", "High contrast"] as const) {
+    const group: HTMLOptGroupElement = element("optgroup", "", "");
+    group.label = name;
+    for (const theme of themes.filter(option => option.group === name)) {
+      const option: HTMLOptionElement = element("option", "", theme.label);
+      option.value = theme.id;
+      group.append(option);
+    }
+    select.append(group);
+  }
+  select.value = selectedTheme;
+  select.addEventListener("change", (): void => chooseTheme(parseThemeSelection(select.value)));
+  label.append(select);
+  return label;
 }
 
 function restoreColorMode(): void {
@@ -395,6 +456,7 @@ function render(): void {
   reassurance.append(element("span", "saved-mark", lastStorageError ? "!" : "✓"), element("span", "return-copy", savedMessage()));
   footer.append(reassurance);
   const options: HTMLElement = element("div", "footer-options", "");
+  options.append(themePicker());
   const tone: HTMLButtonElement = button("Quiet colors", "tone-toggle", toggleColorMode);
   tone.setAttribute("aria-pressed", String(colorMode === "quiet"));
   const toneIcon: HTMLElement = element("span", "tone-icon", "");
@@ -419,10 +481,13 @@ nativeWindow.interlude = { update(value: unknown): void {
 } };
 
 document.addEventListener("keydown", (event: KeyboardEvent): void => {
+  if (event.target instanceof HTMLSelectElement) return;
   if (event.key === "Escape") { native({ action: "dismiss" }); return; }
   if (round?.kind === "sudoku" && !round.solved && /^[1-4]$/.test(event.key)) { event.preventDefault(); enterSudoku(Number(event.key)); }
   if (round?.kind === "sudoku" && !round.solved && ["Backspace", "Delete", "0"].includes(event.key)) { event.preventDefault(); enterSudoku(0); }
 });
 window.addEventListener("error", (event: ErrorEvent): void => { native({ action: "error", detail: event.message }); root.replaceChildren(element("main", "fatal-error", "This puzzle couldn’t load. Return to Codex and reopen Anti Brain Rot."), button("Back to Codex", "back", (): void => native({ action: "dismiss" }))); });
-restoreColorMode();
-native({ action: "ready" });
+if (restoreTheme() === "ready") {
+  restoreColorMode();
+  native({ action: "ready" });
+}
