@@ -8,6 +8,6 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), "anti-brain-rot-lifecycle-"));
 const executable = join(temporary, "lifecycle");
 try {
-  execFileSync("xcrun", ["swiftc", "-swift-version", "6", join(root, "native/WorkLedger.swift"), join(root, "native/WindowPresentation.swift"), join(root, "tests/lifecycle.swift"), "-o", executable], { stdio: "inherit" });
+  execFileSync("xcrun", ["swiftc", "-swift-version", "6", join(root, "native/WorkLedger.swift"), join(root, "native/WindowPresentation.swift"), join(root, "native/DisplayLayout.swift"), join(root, "tests/lifecycle.swift"), "-o", executable], { stdio: "inherit" });
   execFileSync(executable, [], { stdio: "inherit" });
 } finally { await rm(temporary, { recursive: true }); }

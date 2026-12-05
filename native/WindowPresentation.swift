@@ -15,10 +15,18 @@ struct WindowPresentation {
     private(set) var phase: FullscreenPhase = .windowed
     private(set) var intent: WindowIntent = .hidden
     private(set) var prefersFullscreen: Bool
+    private(set) var displayMode: DisplayMode = .single
 
     init(prefersFullscreen: Bool) { self.prefersFullscreen = prefersFullscreen }
 
     mutating func show() -> [WindowEffect] {
+        displayMode = .single
+        intent = .visible
+        return reconcile()
+    }
+
+    mutating func showCompanion() -> [WindowEffect] {
+        displayMode = .companion
         intent = .visible
         return reconcile()
     }
@@ -34,6 +42,7 @@ struct WindowPresentation {
     }
 
     mutating func toggleFullscreen() -> [WindowEffect] {
+        displayMode = .single
         switch phase {
         case .windowed:
             prefersFullscreen = true
@@ -51,7 +60,7 @@ struct WindowPresentation {
 
     mutating func didEnterFullscreen() -> [WindowEffect] {
         phase = .fullscreen
-        if intent == .visible { return [] }
+        if intent == .visible && displayMode == .single { return [] }
         return reconcile()
     }
 
@@ -76,7 +85,7 @@ struct WindowPresentation {
         switch phase {
         case .entering, .exiting: return []
         case .fullscreen:
-            guard intent != .visible else { return [.show] }
+            guard intent != .visible || displayMode == .companion else { return [.show] }
             phase = .exiting
             return [.exitFullscreen]
         case .windowed:
@@ -84,7 +93,7 @@ struct WindowPresentation {
             case .hidden: return [.hide]
             case .returnToHost: return [.hideAndReturn]
             case .visible:
-                if prefersFullscreen { phase = .entering; return [.show, .enterFullscreen] }
+                if prefersFullscreen && displayMode == .single { phase = .entering; return [.show, .enterFullscreen] }
                 return [.show]
             }
         }

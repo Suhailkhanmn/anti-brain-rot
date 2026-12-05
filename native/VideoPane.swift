@@ -12,6 +12,7 @@ import WebKit
     private var started: Bool = false
     private var suspended: Bool = false
     private var ready: Bool = false
+    private var newWorkPending: Bool = false
     private let html: String
 
     init(html: String) {
@@ -62,6 +63,11 @@ import WebKit
         updatePlayback()
     }
 
+    func beginWork() {
+        newWorkPending = true
+        resume()
+    }
+
     func suspend() {
         guard started, !suspended else { return }
         suspended = true
@@ -70,7 +76,9 @@ import WebKit
 
     private func updatePlayback() {
         guard ready else { return }
-        player.evaluateJavaScript(suspended ? "window.loopVideo.suspend()" : "window.loopVideo.resume()") { [weak self] _, error in
+        let script: String = suspended ? "window.loopVideo.suspend()" : newWorkPending ? "window.loopVideo.beginWork()" : "window.loopVideo.resume()"
+        if !suspended { newWorkPending = false }
+        player.evaluateJavaScript(script) { [weak self] _, error in
             if let error { MainActor.assumeIsolated { self?.showFailure(error) } }
         }
     }

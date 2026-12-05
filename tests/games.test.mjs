@@ -76,3 +76,25 @@ test("mini sudoku always has one solution, consistent clues, and valid rows, col
     puzzle.solution.forEach((value,position) => assert.ok(sudokuCandidates(puzzle.solution, position).includes(value)));
   }
 });
+
+test("weird facts have sources and draw without repeats across a cycle", async () => {
+  const { weirdFacts, drawFact } = await import("../dist/facts.mjs");
+  assert.ok(weirdFacts.length >= 12);
+  assert.equal(new Set(weirdFacts.map(fact => fact.id)).size, weirdFacts.length);
+  for (const fact of weirdFacts) {
+    assert.equal(new URL(fact.url).protocol, "https:");
+    assert.ok(fact.headline.length > 25 && fact.detail.length > 100 && fact.source.length > 3);
+  }
+  let seen = [];
+  const drawn = [];
+  for (let i = 0; i < weirdFacts.length; i++) {
+    const draw = drawFact(seen, i % 2 === 0 ? 0 : .99999);
+    seen = draw.seen;
+    drawn.push(draw.fact.id);
+  }
+  assert.equal(new Set(drawn).size, weirdFacts.length);
+  const next = drawFact(seen, 0);
+  assert.notEqual(next.fact.id, drawn.at(-1));
+  assert.throws(() => drawFact([], 1));
+  assert.throws(() => drawFact([], NaN));
+});

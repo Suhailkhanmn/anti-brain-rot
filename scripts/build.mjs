@@ -22,7 +22,7 @@ await writeFile(join(contents, "Resources/web/index.html"), '<!doctype html><htm
 await writeFile(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.suhail.interlude</string><key>CFBundleName</key><string>Anti Brain Rot</string><key>CFBundleDisplayName</key><string>Anti Brain Rot</string><key>CFBundleExecutable</key><string>AntiBrainRot</string><key>CFBundleShortVersionString</key><string>${version}</string><key>CFBundleVersion</key><string>${version}</string><key>CFBundlePackageType</key><string>APPL</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>LSUIElement</key><false/><key>NSHighResolutionCapable</key><true/><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Anti Brain Rot lifecycle</string><key>CFBundleURLSchemes</key><array><string>interlude-codex</string></array></dict></array></dict></plist>`);
 // Swift requires a main.swift entry point when compiling more than one source file.
 await copyFile(join(root, "native/AntiBrainRot.swift"), join(staging, "main.swift"));
-execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "6", "-target", "arm64-apple-macosx14.0", "-framework", "AppKit", "-framework", "WebKit", join(staging, "main.swift"), join(root, "native/MCP.swift"), join(root, "native/WorkLedger.swift"), join(root, "native/WindowPresentation.swift"), join(root, "native/VideoPane.swift"), "-o", join(contents, "MacOS/AntiBrainRot")], { stdio: "inherit" });
+execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "6", "-target", "arm64-apple-macosx14.0", "-framework", "AppKit", "-framework", "WebKit", join(staging, "main.swift"), join(root, "native/MCP.swift"), join(root, "native/WorkLedger.swift"), join(root, "native/WindowPresentation.swift"), join(root, "native/DisplayLayout.swift"), join(root, "native/VideoPane.swift"), "-o", join(contents, "MacOS/AntiBrainRot")], { stdio: "inherit" });
 execFileSync("/usr/bin/xattr", ["-cr", app], { stdio: "inherit" });
 execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "inherit" });
 await mkdir(join(root, "dist"), { recursive: true });
@@ -30,5 +30,6 @@ execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, join(root, "dis
 await build({ entryPoints: [join(root, "src/games.ts")], outfile: join(root, "dist/games.mjs"), bundle: true, platform: "node", format: "esm" });
 await build({ entryPoints: [join(root, "src/streaks.ts")], outfile: join(root, "dist/streaks.mjs"), bundle: true, platform: "node", format: "esm" });
 await build({ entryPoints: [join(root, "src/thoughts.ts")], outfile: join(root, "dist/thoughts.mjs"), bundle: true, platform: "node", format: "esm" });
+await build({ entryPoints: [join(root, "src/facts.ts")], outfile: join(root, "dist/facts.mjs"), bundle: true, platform: "node", format: "esm" });
 await rm(staging, { recursive: true });
 console.log(`Built Anti Brain Rot ${version}.`);

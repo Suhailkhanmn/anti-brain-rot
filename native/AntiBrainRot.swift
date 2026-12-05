@@ -92,6 +92,9 @@ func runEstimate() throws {
     private var window: NSWindow?
     private var webView: WKWebView?
     private var video: VideoPane?
+    private var placement: DisplayPlacement?
+    private var appliedCompanionID: UInt32?
+    private var singleScreenFrame: NSRect?
     private var presentation: WindowPresentation = WindowPresentation(prefersFullscreen: true)
     private var statusItem: NSStatusItem?
     private var work: WorkLedger = WorkLedger()
@@ -182,8 +185,10 @@ func runEstimate() throws {
 
     @objc private func toggleFullscreen() {
         guard window?.isVisible == true else { return }
+        window?.collectionBehavior = [.fullScreenPrimary]
         apply(presentation.toggleFullscreen())
         syncFullscreen()
+        updateWeb()
     }
 
     @objc private func togglePause() {
@@ -201,7 +206,7 @@ func runEstimate() throws {
     @objc private func showCurrent() {
         guard !paused, context != nil else { return }
         guard work.present() == .open else { return }
-        do { try show() } catch { report(error) }
+        do { try show(); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) } catch { report(error) }
     }
 
     private func receive(_ url: URL) throws {
@@ -232,18 +237,29 @@ func runEstimate() throws {
         logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         switch change {
         case .open: try show()
-        case .refresh: updateWeb()
-        case .hide: hide(action != "cancel")
+        case .refresh:
+            if action == "start" && work.presentation == .playing { try show() }
+            else { updateWeb() }
+        case .hide:
+            if action == "wait" && presentation.displayMode == .companion {
+                video?.suspend()
+                updateWeb()
+                focusHost()
+            } else { hide(action != "cancel") }
         case .none: break
         }
+        if action == "start" && change != .none && work.presentation == .playing { video?.beginWork() }
     }
 
     private func show() throws {
         if window == nil { try createWindow() }
         guard let window else { throw AntiBrainRotError.missingResource("window") }
+        placement = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID)
+        let effects: [WindowEffect] = placement?.mode == .companion ? presentation.showCompanion() : presentation.show()
         updateWeb()
-        apply(presentation.show())
-        logger.notice("event=show state=working width=\(Int(window.frame.width)) height=\(Int(window.frame.height))")
+        apply(effects)
+        let actualDisplay: UInt32 = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        logger.notice("event=show state=working mode=\(self.presentation.displayMode.rawValue, privacy: .public) target_display=\(self.placement?.target.id ?? 0) actual_display=\(actualDisplay) host_display=\(self.placement?.hostID ?? 0) width=\(Int(window.frame.width)) height=\(Int(window.frame.height)) host_focused=\(self.host?.isActive == true)")
     }
 
     private func createWindow() throws {
@@ -293,7 +309,7 @@ func runEstimate() throws {
         do {
             let data: Data = try JSONEncoder().encode(update)
             guard let json: String = String(data: data, encoding: .utf8) else { throw AntiBrainRotError.invalidInput("context encoding") }
-            webView.evaluateJavaScript("window.interlude.update(\(json))") { [weak self] _, error in
+            webView.evaluateJavaScript("window.interlude.setDisplayMode('\(presentation.displayMode.rawValue)');window.interlude.update(\(json))") { [weak self] _, error in
                 if let error { MainActor.assumeIsolated { self?.report(error) } }
             }
         } catch { report(error) }
@@ -309,21 +325,51 @@ func runEstimate() throws {
             logger.notice("event=window_effect effect=\(String(describing: effect), privacy: .public) phase=\(String(describing: self.presentation.phase), privacy: .public)")
             switch effect {
             case .show:
-                window?.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
+                if presentation.displayMode == .companion, let placement, let window {
+                    window.collectionBehavior = [.fullScreenAuxiliary, .canJoinAllSpaces]
+                    if appliedCompanionID != placement.target.id {
+                        if appliedCompanionID == nil { singleScreenFrame = window.frame }
+                        window.setFrameAutosaveName("")
+                        window.minSize = NSSize(width: min(960, placement.target.usableFrame.width), height: min(660, placement.target.usableFrame.height))
+                        window.setFrame(placement.target.usableFrame, display: true)
+                        appliedCompanionID = placement.target.id
+                    }
+                    if window.isMiniaturized { window.deminiaturize(nil) }
+                    window.orderFrontRegardless()
+                } else {
+                    window?.collectionBehavior = [.fullScreenPrimary]
+                    if appliedCompanionID != nil, let singleScreenFrame, let window {
+                        let area: NSRect = placement?.target.usableFrame ?? singleScreenFrame
+                        let restored: NSRect = area.contains(singleScreenFrame) ? singleScreenFrame : area.insetBy(dx: 40, dy: 32)
+                        window.minSize = NSSize(width: min(960, area.width - 80), height: min(660, area.height - 64))
+                        window.setFrame(restored, display: false)
+                        window.setFrameAutosaveName("AntiBrainRot.PlayWindow")
+                        appliedCompanionID = nil
+                    }
+                    window?.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
                 video?.resume()
             case .enterFullscreen, .exitFullscreen:
                 window?.toggleFullScreen(nil)
             case .hide, .hideAndReturn:
                 window?.orderOut(nil)
                 video?.suspend()
-                if effect == .hideAndReturn, let host {
-                    let activated: Bool = host.activate(options: [])
-                    if activated { logger.notice("event=return focus=codex") }
-                    else { logger.error("event=return_failed reason=host_activation_failed") }
-                }
+                if effect == .hideAndReturn { focusHost() }
             }
         }
+    }
+
+    private func focusHost() {
+        guard let host else { logger.error("event=return_failed reason=host_unavailable"); return }
+        if host.activate(options: []) { logger.notice("event=return focus=codex") }
+        else { logger.error("event=return_failed reason=host_activation_failed") }
+    }
+
+    private func returnFromGame() {
+        work.acknowledgeAllCompletions()
+        if presentation.displayMode == .companion { updateWeb(); focusHost() }
+        else { work.dismiss(); hide(true) }
     }
 
     private func syncFullscreen() {
@@ -386,7 +432,10 @@ func runEstimate() throws {
         guard let body: [String: String] = message.body as? [String: String], let action: String = body["action"] else { report(AntiBrainRotError.invalidInput("game message")); return }
         switch action {
         case "ready": ready = true; updateWeb(); syncFullscreen()
-        case "dismiss": work.acknowledgeAllCompletions(); work.dismiss(); hide(true)
+        case "dismiss": returnFromGame()
+        case "open-source":
+            guard let raw: String = body["detail"], let url: URL = URL(string: raw), url.scheme == "https", url.host != nil else { report(AntiBrainRotError.invalidInput("fact source URL")); return }
+            if !NSWorkspace.shared.open(url) { report(AntiBrainRotError.invalidInput("fact source could not open")) }
         case "acknowledge-ready":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion acknowledgement")); return }
             work.acknowledgeCompletion(session, turn)

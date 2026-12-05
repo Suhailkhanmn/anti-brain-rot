@@ -206,3 +206,17 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   .thought-angle p:last-child { font-size: 13px; line-height: 1.5; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.fact-main .game-intro { text-align: center; }
+.fact-board { gap: 24px; padding: 24px 4px; max-width: 590px; margin: 0 auto; width: 100%; }
+.fact-headline { font-size: clamp(29px, 4.3vw, 45px); font-weight: 650; line-height: 1.12; letter-spacing: -1.4px; text-wrap: balance; margin: 0; text-align: center; }
+.fact-detail { font-size: 16px; line-height: 1.65; color: var(--muted); max-width: 480px; margin: 0; text-align: left; }
+.fact-source { border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 6px 10px; text-decoration: underline; text-underline-offset: 3px; }
+.fact-play { margin-top: 8px; }
+@media (max-height: 760px) {
+  .fact-board { gap: 16px; padding: 12px 2px; }
+  .fact-headline { font-size: 29px; letter-spacing: -.8px; }
+  .fact-detail { font-size: 14px; line-height: 1.55; }
+}
+.fact-actions { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 0; }
+.fact-actions .fact-play { margin: 0; }

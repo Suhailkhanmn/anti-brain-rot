@@ -72,7 +72,7 @@ struct WorkLedger {
 
     var current: WorkContext? {
         let active: [WorkContext] = tasks.filter({ $0.state == .working })
-        guard var context: WorkContext = active.last else { return tasks.isEmpty ? completed : nil }
+        guard var context: WorkContext = active.last else { return tasks.last ?? completed }
         context.seconds = active.compactMap({ $0.seconds }).max()
         return context
     }
@@ -82,9 +82,9 @@ struct WorkLedger {
         if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return .none }
         tasks.removeAll(where: { $0.session == session })
         tasks.append(WorkContext(session: session, turn: turn, seconds: nil, state: .working))
-        if presentation == .ready {
+        if (presentation == .ready || presentation == .dismissed) && !needsAttention {
             presentation = .playing
-            return .refresh
+            return .open
         }
         if presentation == .idle || (presentation == .attention && !needsAttention) {
             presentation = .playing

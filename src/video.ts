@@ -3,7 +3,7 @@ type YouTubePlayer = { playVideo: () => void; pauseVideo: () => void; unMute: ()
 type PlayerEvent = { target: YouTubePlayer };
 type StateEvent = PlayerEvent & { data: number };
 type PlayerOptions = { host: string; videoId: string; width: string; height: string; playerVars: Record<string, string | number>; events: { onReady: (event: PlayerEvent) => void; onStateChange: (event: StateEvent) => void; onPlaybackRateChange: (event: StateEvent) => void; onError: (event: StateEvent) => void } };
-type VideoWindow = Window & { webkit: { messageHandlers: { video: { postMessage: (message: VideoMessage) => void } } }; YT?: { Player: new (id: string, options: PlayerOptions) => YouTubePlayer }; onYouTubeIframeAPIReady?: () => void; loopVideo?: { resume: () => void; suspend: () => void } };
+type VideoWindow = Window & { webkit: { messageHandlers: { video: { postMessage: (message: VideoMessage) => void } } }; YT?: { Player: new (id: string, options: PlayerOptions) => YouTubePlayer }; onYouTubeIframeAPIReady?: () => void; loopVideo?: { beginWork: () => void; resume: () => void; suspend: () => void } };
 const videoWindow: VideoWindow = window as unknown as VideoWindow;
 const videoId: string = "AwQSObT2VCo";
 const playbackRate: number = 2;
@@ -21,6 +21,7 @@ function failed(detail: string, code: string): void {
 }
 
 videoWindow.loopVideo = {
+  beginWork(): void { visible = true; wantsPlayback = true; player?.playVideo(); },
   resume(): void { visible = true; if (wantsPlayback) player?.playVideo(); },
   suspend(): void {
     visible = false;
