@@ -15,23 +15,6 @@ struct EstimateInput: Decodable {
     let seconds: Int
 }
 
-struct WorkContext: Codable {
-    let session: String
-    let turn: String
-    var seconds: Int?
-    var state: String
-
-    enum CodingKeys: String, CodingKey { case session, turn, seconds, state }
-
-    func encode(to encoder: Encoder) throws {
-        var values: KeyedEncodingContainer<CodingKeys> = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(session, forKey: .session)
-        try values.encode(turn, forKey: .turn)
-        try values.encode(seconds, forKey: .seconds)
-        try values.encode(state, forKey: .state)
-    }
-}
-
 enum AntiBrainRotError: Error, CustomStringConvertible {
     case invalidInput(String)
     case launchFailed(Int32)
@@ -107,7 +90,8 @@ func runEstimate() throws {
     private var window: NSWindow?
     private var webView: WKWebView?
     private var statusItem: NSStatusItem?
-    private var context: WorkContext?
+    private var work: WorkLedger = WorkLedger()
+    private var context: WorkContext? { work.current }
     private var host: NSRunningApplication?
     private var ready: Bool = false
     private var paused: Bool = false
@@ -119,6 +103,11 @@ func runEstimate() throws {
         paused = UserDefaults.standard.bool(forKey: "interlude.paused")
         configureMenu()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostTerminated(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        logger.notice("event=focus target=game")
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -131,7 +120,7 @@ func runEstimate() throws {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if context?.state == "working" { showCurrent() }
+        if context != nil { showCurrent() }
         return false
     }
 
@@ -141,7 +130,12 @@ func runEstimate() throws {
 
     @objc private func hostTerminated(_ notification: Notification) {
         guard let app: NSRunningApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-        if app.bundleIdentifier == codexBundleID { finish(false) }
+        if app.bundleIdentifier == codexBundleID { work.clear(); finish(false) }
+    }
+
+    @objc private func hostActivated(_ notification: Notification) {
+        guard let app: NSRunningApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        if app.bundleIdentifier == codexBundleID { logger.notice("event=focus target=codex") }
     }
 
     private func configureMenu() {
@@ -177,7 +171,7 @@ func runEstimate() throws {
     }
 
     @objc private func showCurrent() {
-        guard context?.state == "working" else { return }
+        guard !paused, context != nil else { return }
         do { try show() } catch { report(error) }
     }
 
@@ -189,23 +183,19 @@ func runEstimate() throws {
         switch action {
         case "start":
             guard !paused else { return }
-            if context?.session == session && context?.turn == turn { return }
-            if context?.state == "working", window?.isVisible == true { return }
-            let front: NSRunningApplication? = NSWorkspace.shared.frontmostApplication
+            guard work.start(session, turn) else { return }
             host = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first
-            context = WorkContext(session: session, turn: turn, seconds: nil, state: "working")
-            if front?.bundleIdentifier == codexBundleID { try show() }
+            try show()
         case "estimate":
-            guard context?.session == session, context?.turn == turn else { return }
             guard let raw: String = query.first(where: { $0.name == "seconds" })?.value, let seconds: Int = Int(raw), (5...14400).contains(seconds) else { throw AntiBrainRotError.invalidInput("seconds") }
-            context?.seconds = seconds
+            work.estimate(session, turn, seconds)
             updateWeb()
         case "finish":
-            guard context?.session == session, context?.turn == turn || turn == "session-end" else { return }
-            finish(true)
+            guard work.finish(session, turn) else { return }
+            if context == nil { finish(true) }
+            else { updateWeb() }
         case "wait":
-            guard context?.session == session, context?.turn == turn else { return }
-            context?.state = "waiting"
+            guard work.wait(session, turn) else { return }
             hide(true)
         default: throw AntiBrainRotError.invalidInput("unknown action")
         }
@@ -222,7 +212,7 @@ func runEstimate() throws {
         updateWeb()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        logger.info("event=show state=working")
+        logger.notice("event=show state=working")
     }
 
     private func createWindow() throws {
@@ -261,16 +251,17 @@ func runEstimate() throws {
     }
 
     private func hide(_ returnToHost: Bool) {
-        let wasFront: Bool = NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
         window?.orderOut(nil)
-        if returnToHost && wasFront { host?.activate(options: []) }
+        if returnToHost, let host {
+            let activated: Bool = host.activate(options: [])
+            if activated { logger.notice("event=return focus=codex") }
+            else { logger.error("event=return_failed reason=host_activation_failed") }
+        }
     }
 
     private func finish(_ returnToHost: Bool) {
-        context?.state = "finished"
         hide(returnToHost)
-        context = nil
-        logger.info("event=finish state=idle")
+        logger.notice("event=finish state=idle")
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

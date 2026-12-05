@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
 
 const child = spawn("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", ["app-server"], { stdio: ["pipe", "pipe", "pipe"] });
 const lines = createInterface({ input: child.stdout });
@@ -21,6 +22,16 @@ function request(method, params) {
 try {
   await request("initialize", { clientInfo: { name: "interlude-install-check", version: "1.0.0" }, capabilities: { experimentalApi: true } });
   child.stdin.write('{"method":"initialized"}\n');
-  const result = await request("hooks/list", { cwds: [fileURLToPath(new URL("../", import.meta.url))] });
-  console.log(JSON.stringify(result, null, 2));
+  const result = await request("hooks/list", { cwds: [fileURLToPath(new URL("../", import.meta.url)), "/tmp"] });
+  for (const location of result.data) {
+    assert.deepEqual(location.errors, [], `Hook configuration errors in ${location.cwd}`);
+    const hooks = location.hooks.filter(hook => hook.pluginId === "interlude@interlude-local");
+    assert.equal(hooks.length, 6, `Expected six Anti Brain Rot hooks in ${location.cwd}`);
+    for (const hook of hooks) {
+      assert.equal(hook.enabled, true, `${hook.eventName} is disabled`);
+      assert.equal(hook.trustStatus, "trusted", `${hook.eventName} requires review in Codex's /hooks browser`);
+    }
+    console.log(`Fresh Codex runtime: all six Anti Brain Rot hooks enabled and trusted in ${location.cwd}.`);
+  }
+  console.log("Existing desktop chats must reload after installation; this check does not inspect their in-memory configuration.");
 } finally { clearTimeout(timeout); child.stdin.end(); child.kill(); lines.close(); }

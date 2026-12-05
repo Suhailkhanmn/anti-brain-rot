@@ -21,7 +21,7 @@ npm run build
 npm run install:plugin
 ```
 
-Review and trust the six plugin hooks in Codex’s `/hooks` browser, then start a new Codex chat. Automatic games open when Codex is in front. Use **Back to Codex** or Escape at any time; the menu bar also lets you pause automatic games.
+Review and trust the six plugin hooks in Codex’s `/hooks` browser, then fully quit and reopen Codex once so existing chats load the plugin. After that, games open automatically for tasks in every project, including when another app is in front. Completion and interruption close the game immediately; questions and approvals return you to Codex. Overlapping tasks keep the game open until the remaining work finishes. Use **Back to Codex** or Escape at any time; the menu bar also lets you pause automatic games.
 
 The installer generates machine-specific hook and MCP configuration locally. Those files are excluded from Git. The existing `interlude` integration identifiers remain stable to preserve saved puzzles. Codex can require a fresh hook review after an update.
 
@@ -29,6 +29,7 @@ The installer generates machine-specific hook and MCP configuration locally. Tho
 
 ```sh
 npm test
+npm run test:lifecycle
 npm run test:installed
 npm run verify:installed
 ```

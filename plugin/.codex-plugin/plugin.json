@@ -1,6 +1,6 @@
 {
   "name": "interlude",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Quiet brain games that appear while Codex works and return you when it finishes.",
   "mcpServers": "./.mcp.json",
   "hooks": "./hooks/hooks.json",
