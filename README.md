@@ -6,6 +6,9 @@ A little play while Codex works. Minimal brain games open during work and return
 - Difficulty follows Codex’s approximate work duration.
 - Unfinished puzzles stay on your Mac.
 - No accounts, analytics, or network requests from the game.
+- Larger game boards, light/dark palettes, and a saved **Quiet colors** preference.
+
+[Design principles and source review](docs/attention-friendly-design.md).
 
 ## Install
 
