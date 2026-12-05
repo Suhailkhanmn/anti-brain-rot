@@ -1,5 +1,5 @@
-type VideoMessage = { action: "ready" | "playing" | "playback-rate" | "error"; muted?: string; seconds?: string; rate?: string; code?: string; detail?: string };
-type YouTubePlayer = { playVideo: () => void; pauseVideo: () => void; mute: () => void; isMuted: () => boolean; getPlayerState: () => number; getCurrentTime: () => number; getPlaybackRate: () => number; setPlaybackRate: (rate: number) => void };
+type VideoMessage = { action: "ready" | "playing" | "playback-rate" | "error"; muted?: string; volume?: string; seconds?: string; rate?: string; code?: string; detail?: string };
+type YouTubePlayer = { playVideo: () => void; pauseVideo: () => void; unMute: () => void; isMuted: () => boolean; getVolume: () => number; setVolume: (volume: number) => void; getPlayerState: () => number; getCurrentTime: () => number; getPlaybackRate: () => number; setPlaybackRate: (rate: number) => void };
 type PlayerEvent = { target: YouTubePlayer };
 type StateEvent = PlayerEvent & { data: number };
 type PlayerOptions = { host: string; videoId: string; width: string; height: string; playerVars: Record<string, string | number>; events: { onReady: (event: PlayerEvent) => void; onStateChange: (event: StateEvent) => void; onPlaybackRateChange: (event: StateEvent) => void; onError: (event: StateEvent) => void } };
@@ -34,13 +34,13 @@ videoWindow.onYouTubeIframeAPIReady = (): void => {
     host: "https://www.youtube-nocookie.com", videoId, width: "100%", height: "100%",
     playerVars: { autoplay: 0, loop: 1, playlist: videoId, start: 30, playsinline: 1, rel: 0, fs: 0, disablekb: 1, origin: "https://com.suhail.interlude" },
     events: {
-      onReady(event: PlayerEvent): void { if (initialization !== null) clearTimeout(initialization); player = event.target; player.mute(); player.setPlaybackRate(playbackRate); notify({ action: "ready" }); },
+      onReady(event: PlayerEvent): void { if (initialization !== null) clearTimeout(initialization); player = event.target; player.setVolume(100); player.unMute(); player.setPlaybackRate(playbackRate); notify({ action: "ready" }); },
       onStateChange(event: StateEvent): void {
         if (event.data === 1) {
           if (!visible) { hostPausePending = true; event.target.pauseVideo(); return; }
           if (event.target.getPlaybackRate() !== playbackRate) event.target.setPlaybackRate(playbackRate);
           wantsPlayback = true;
-          notify({ action: "playing", muted: String(event.target.isMuted()), seconds: String(Math.floor(event.target.getCurrentTime())), rate: String(event.target.getPlaybackRate()) });
+          notify({ action: "playing", muted: String(event.target.isMuted()), volume: String(event.target.getVolume()), seconds: String(Math.floor(event.target.getCurrentTime())), rate: String(event.target.getPlaybackRate()) });
         }
         if (event.data === 2) {
           if (hostPausePending) hostPausePending = false;
