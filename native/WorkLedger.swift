@@ -3,6 +3,7 @@ import Foundation
 enum WorkPhase: String, Codable {
     case working
     case waiting
+    case finished
 }
 
 enum PlayPresentation: String {
@@ -10,6 +11,7 @@ enum PlayPresentation: String {
     case playing
     case attention
     case dismissed
+    case ready
 }
 
 enum PresentationChange: Equatable {
@@ -40,10 +42,11 @@ struct WorkContext: Codable, Equatable {
 struct WorkLedger {
     private(set) var tasks: [WorkContext] = []
     private(set) var presentation: PlayPresentation = .idle
+    private var completed: WorkContext?
 
     var current: WorkContext? {
         let active: [WorkContext] = tasks.filter({ $0.state == .working })
-        guard var context: WorkContext = active.last else { return nil }
+        guard var context: WorkContext = active.last else { return tasks.isEmpty ? completed : nil }
         context.seconds = active.compactMap({ $0.seconds }).max()
         return context
     }
@@ -51,8 +54,13 @@ struct WorkLedger {
 
     mutating func start(_ session: String, _ turn: String) -> PresentationChange {
         if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return .none }
+        completed = nil
         tasks.removeAll(where: { $0.session == session })
         tasks.append(WorkContext(session: session, turn: turn, seconds: nil, state: .working))
+        if presentation == .ready {
+            presentation = .playing
+            return .refresh
+        }
         if presentation == .idle || (presentation == .attention && !needsAttention) {
             presentation = .playing
             return .open
@@ -85,14 +93,31 @@ struct WorkLedger {
     }
 
     mutating func finish(_ session: String, _ turn: String) -> PresentationChange {
-        let previousCount: Int = tasks.count
-        tasks.removeAll(where: { $0.session == session && ($0.turn == turn || turn == "session-end") })
-        guard tasks.count != previousCount else { return .none }
+        guard var context: WorkContext = remove(session, turn) else { return .none }
+        if tasks.isEmpty {
+            context.state = .finished
+            completed = context
+            if presentation == .playing {
+                presentation = .ready
+                return .refresh
+            }
+            presentation = .idle
+            return .none
+        }
+        return continueRemainingWork()
+    }
+
+    mutating func cancel(_ session: String, _ turn: String) -> PresentationChange {
+        guard remove(session, turn) != nil else { return .none }
         if tasks.isEmpty {
             let change: PresentationChange = presentation == .playing ? .hide : .none
             presentation = .idle
             return change
         }
+        return continueRemainingWork()
+    }
+
+    private mutating func continueRemainingWork() -> PresentationChange {
         if presentation == .attention && !needsAttention {
             presentation = .playing
             return .open
@@ -104,12 +129,19 @@ struct WorkLedger {
 
     mutating func present() -> PresentationChange {
         guard current != nil, !needsAttention else { return .none }
-        presentation = .playing
+        presentation = current?.state == .finished ? .ready : .playing
         return .open
+    }
+
+    private mutating func remove(_ session: String, _ turn: String) -> WorkContext? {
+        guard let context: WorkContext = tasks.last(where: { $0.session == session && ($0.turn == turn || turn == "session-end") }) else { return nil }
+        tasks.removeAll(where: { $0.session == session && ($0.turn == turn || turn == "session-end") })
+        return context
     }
 
     mutating func clear() {
         tasks.removeAll()
+        completed = nil
         presentation = .idle
     }
 }

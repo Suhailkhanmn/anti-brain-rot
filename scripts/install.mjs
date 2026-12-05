@@ -35,7 +35,7 @@ const hooks = {};
 for (const event of ["UserPromptSubmit", "Stop", "Interrupt", "SessionEnd", "PermissionRequest", "PreModelRequest"]) hooks[event] = [{ hooks: [{ type: "command", command, timeout: event === "Interrupt" || event === "SessionEnd" || event === "PreModelRequest" ? 3 : 5 }] }];
 hooks.PreToolUse = [{ matcher: ".*(request_user_input|cua_repl|computer_use|browser).*", hooks: [{ type: "command", command, timeout: 3 }] }];
 await mkdir(join(root, "plugin/hooks"), { recursive: true });
-await writeFile(join(root, "plugin/hooks/hooks.json"), JSON.stringify({ description: "Shows a local brain game while Codex works; returns focus on completion, interruption, questions, approvals, or computer use. Never approves or blocks Codex work.", hooks }, null, 2));
+await writeFile(join(root, "plugin/hooks/hooks.json"), JSON.stringify({ description: "Shows local puzzles while Codex works, notifies when ready, and switches back when you choose or Codex needs attention. Never approves or blocks Codex work.", hooks }, null, 2));
 await writeFile(join(root, "plugin/.mcp.json"), JSON.stringify({ mcpServers: { interlude: { command: binary, args: ["--mcp"] } } }, null, 2));
 execFileSync("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", destination], { stdio: "inherit" });
 execFileSync(codex, ["plugin", "marketplace", "add", root, "--json"], { stdio: "inherit" });

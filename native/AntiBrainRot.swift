@@ -62,14 +62,15 @@ func runHook() throws {
     let action: String
     switch input.hook_event_name {
     case "UserPromptSubmit": action = "start"
-    case "Stop", "Interrupt", "SessionEnd": action = "finish"
+    case "Stop": action = "finish"
+    case "Interrupt", "SessionEnd": action = "cancel"
     case "PermissionRequest", "PreToolUse": action = "wait"
     case "PreModelRequest": action = "resume"
     default: throw AntiBrainRotError.invalidInput("unsupported hook event")
     }
     try sendEvent(action, session, turn, nil)
     if input.hook_event_name == "UserPromptSubmit" {
-        let context: String = "Anti Brain Rot is active for session_id=\(session), turn_id=\(turn). Before substantial work, call the Anti Brain Rot set_work_estimate tool once with these identifiers and a realistic estimated number of seconds remaining. Continue the user's task immediately. The game closes automatically at completion; never wait for a puzzle or mention Anti Brain Rot in your answer."
+        let context: String = "Anti Brain Rot is active for session_id=\(session), turn_id=\(turn). Before substantial work, call the Anti Brain Rot set_work_estimate tool once with these identifiers and a realistic estimated number of seconds remaining. Continue the user's task immediately. The game notifies the user at completion and lets them choose when to return; never wait for a puzzle or mention Anti Brain Rot in your answer."
         let output: [String: [String: String]] = ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": context]]
         let json: Data = try JSONEncoder().encode(output)
         FileHandle.standardOutput.write(json)
@@ -193,6 +194,8 @@ func runEstimate() throws {
             change = .refresh
         case "finish":
             change = work.finish(session, turn)
+        case "cancel":
+            change = work.cancel(session, turn)
         case "wait":
             change = work.wait(session, turn)
         case "resume":
@@ -203,7 +206,7 @@ func runEstimate() throws {
         switch change {
         case .open: try show()
         case .refresh: updateWeb()
-        case .hide: hide(true)
+        case .hide: hide(action != "cancel")
         case .none: break
         }
     }

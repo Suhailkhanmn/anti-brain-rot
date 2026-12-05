@@ -15,6 +15,8 @@ let mismatchTimer: ReturnType<typeof setTimeout> | null = null;
 let generation: number = 0;
 let lastStorageError: string | null = null;
 let colorMode: ColorMode = "playful";
+let dismissedReady: string | null = null;
+let announcedReady: string | null = null;
 
 function native(message: NativeMessage): void {
   nativeWindow.webkit?.messageHandlers.interlude.postMessage(message);
@@ -144,9 +146,57 @@ function feedback(message: string): void {
 }
 
 function estimateText(): string {
+  if (context.state === "finished") return "";
   if (context.seconds === null) return "A quick warm-up";
   if (context.seconds < 120) return `About ${Math.max(10, Math.round(context.seconds / 10) * 10)} sec · estimated`;
   return `About ${Math.max(1, Math.round(context.seconds / 60))} min · estimated`;
+}
+
+function savedMessage(): string {
+  if (lastStorageError) return lastStorageError;
+  return context.state === "finished" ? "Progress saved. Switch back when you’re ready." : "Progress saved. We’ll let you know when Codex is ready.";
+}
+
+function syncWorkState(): void {
+  const finished: boolean = context.state === "finished";
+  const readyKey: string = `${context.session}:${context.turn}`;
+  const label: HTMLElement | null = document.querySelector(".work-label");
+  if (label) label.textContent = finished ? "Codex is ready" : "Codex is working";
+  document.querySelector(".work-status")?.classList.toggle("finished", finished);
+  const estimate: HTMLElement | null = document.querySelector(".estimate");
+  if (estimate) estimate.textContent = estimateText();
+  const saved: HTMLElement | null = document.querySelector(".return-copy");
+  if (saved) saved.textContent = savedMessage();
+  const prompt: HTMLElement | null = document.querySelector(".ready-prompt");
+  if (!prompt) return;
+  const show: boolean = finished && dismissedReady !== readyKey;
+  prompt.hidden = !show;
+  if (show && announcedReady !== readyKey) {
+    prompt.classList.add("arrived");
+    announcedReady = readyKey;
+  }
+}
+
+function keepPlaying(): void {
+  dismissedReady = `${context.session}:${context.turn}`;
+  syncWorkState();
+  const control: HTMLButtonElement | null = selected === null ? document.querySelector(".board button:not(:disabled)") : document.querySelector(`[data-cell="${selected}"]`);
+  control?.focus({ preventScroll: true });
+}
+
+function readyPrompt(): HTMLElement {
+  const slot: HTMLElement = element("div", "ready-slot", "");
+  const prompt: HTMLElement = element("aside", "ready-prompt", "");
+  prompt.hidden = true;
+  const copy: HTMLElement = element("div", "ready-copy", "");
+  copy.setAttribute("role", "status");
+  copy.setAttribute("aria-live", "polite");
+  copy.append(element("p", "ready-title", "Codex is ready"), element("p", "ready-question", "Want to switch back?"));
+  const actions: HTMLElement = element("div", "ready-actions", "");
+  actions.append(button("Keep playing", "keep-playing", keepPlaying), button("Switch to Codex", "switch-ready", (): void => native({ action: "dismiss" })));
+  prompt.append(copy, actions);
+  slot.append(prompt);
+  return slot;
 }
 
 function validateContext(value: unknown): WorkContext {
@@ -309,7 +359,7 @@ function render(): void {
   const status: HTMLElement = element("p", "work-status", "");
   const dot: HTMLElement = element("span", "status-dot", "");
   dot.setAttribute("aria-hidden", "true");
-  status.append(dot, document.createTextNode("Codex is working"));
+  status.append(dot, element("span", "work-label", "Codex is working"));
   strip.append(status, element("p", "estimate", estimateText()));
   root.append(strip);
   const main: HTMLElement = element("main", "main", "");
@@ -324,7 +374,7 @@ function render(): void {
   const message: HTMLElement = element("p", "feedback", "");
   message.id = "feedback";
   message.setAttribute("role", "status");
-  main.append(board, message);
+  main.append(board, message, readyPrompt());
   root.append(main);
   if (round.solved) {
     board.classList.add("solved-board");
@@ -332,7 +382,7 @@ function render(): void {
     check.setAttribute("aria-hidden", "true");
     board.append(check, button("Another puzzle", "next", nextRound));
     if (round.kind === "sequence" && round.sequence) feedback(round.sequence.explanation);
-    else feedback("Codex will bring you back when it’s ready.");
+    else feedback(context.state === "finished" ? "Switch back whenever you’re ready." : "Codex is still working. You can try another puzzle.");
   } else {
     if (round.kind === "sequence") renderSequence(board);
     if (round.kind === "memory") renderMemory(board);
@@ -342,7 +392,7 @@ function render(): void {
   if (lastStorageError) feedback(lastStorageError);
   const footer: HTMLElement = element("footer", "footer", "");
   const reassurance: HTMLElement = element("p", `return-note${lastStorageError ? " save-error" : ""}`, "");
-  reassurance.append(element("span", "saved-mark", lastStorageError ? "!" : "✓"), document.createTextNode(lastStorageError ?? "Progress saved. Codex will bring you back."));
+  reassurance.append(element("span", "saved-mark", lastStorageError ? "!" : "✓"), element("span", "return-copy", savedMessage()));
   footer.append(reassurance);
   const options: HTMLElement = element("div", "footer-options", "");
   const tone: HTMLButtonElement = button("Quiet colors", "tone-toggle", toggleColorMode);
@@ -354,6 +404,7 @@ function render(): void {
   if (!round.solved) options.append(button("New puzzle", "skip", nextRound));
   footer.append(options);
   root.append(footer);
+  syncWorkState();
   restoreFocus(focus);
 }
 
@@ -363,8 +414,7 @@ nativeWindow.interlude = { update(value: unknown): void {
   if (!round) {
     openRound();
   } else if (round) {
-    const estimate: HTMLElement | null = document.querySelector(".estimate");
-    if (estimate) estimate.textContent = estimateText();
+    syncWorkState();
   }
 } };
 

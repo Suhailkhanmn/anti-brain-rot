@@ -88,12 +88,25 @@ button, kbd { -webkit-user-select: none; user-select: none; }
 .work-status { display: flex; align-items: center; gap: 7px; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: 0 0 auto; }
 .estimate { text-align: right; }
-.main { display: grid; grid-template-rows: auto 1fr 44px; justify-items: center; align-content: center; gap: 16px; padding: 14px 0 0; min-width: 0; }
+.main { display: grid; grid-template-rows: auto 1fr 44px minmax(88px, auto); justify-items: center; align-content: center; gap: 16px; padding: 14px 0 0; min-width: 0; }
 .game-intro { align-self: end; text-align: center; max-width: 520px; }
 .title { font-size: clamp(30px, 3.8vh, 40px); line-height: 1.2; font-weight: 650; letter-spacing: -.9px; margin: 0 0 10px; }
 .description { font-size: 15px; line-height: 1.5; color: var(--muted); margin: 0; }
-.board { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px; width: 100%; min-height: clamp(300px, 43vh, 430px); align-self: center; }
+.board { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px; width: 100%; min-height: clamp(240px, 32vh, 360px); align-self: center; }
 .feedback { text-align: center; font-size: 14px; line-height: 1.5; color: var(--muted); min-height: 42px; max-width: 370px; margin: 0; align-self: start; }
+.work-status.finished { color: var(--accent); font-weight: 600; }
+.work-status.finished .status-dot { background: var(--accent); }
+.ready-slot { width: min(100%, 570px); min-height: 88px; }
+.ready-prompt { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 84px; padding: 15px 18px; border: 2px solid var(--accent); border-radius: 16px; background: var(--accent-wash); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent); }
+.ready-prompt[hidden] { display: none; }
+.ready-prompt.arrived { animation: ready-arrive 1.4s ease-out; }
+.ready-title { font-size: 17px; font-weight: 650; letter-spacing: -.3px; margin: 0 0 4px; }
+.ready-question { font-size: 13px; color: var(--muted); margin: 0; }
+.ready-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.keep-playing { min-height: 44px; padding: 8px 4px; border: 0; background: none; color: var(--ink); font-size: 13px; }
+.switch-ready { min-height: 44px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent); color: var(--bg); font-size: 14px; font-weight: 600; }
+.switch-ready:hover { filter: brightness(1.08); }
+@keyframes ready-arrive { 0% { opacity: 0; transform: translateY(8px); box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 24%, transparent); } 35% { opacity: 1; transform: translateY(0); } 100% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent); } }
 .sequence { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 0 0 18px; font-size: clamp(38px, 5vh, 54px); font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -.8px; }
 .sequence-number { display: grid; place-items: center; min-width: 47px; height: 64px; }
 .missing { width: 60px; border-radius: 15px; background: var(--accent-wash); color: var(--accent); border: 1px dashed var(--accent); }
@@ -161,6 +174,9 @@ button, kbd { -webkit-user-select: none; user-select: none; }
   .memory-grid { --card-size: 72px; }
   .sudoku-grid { --cell-size: 60px; }
   .lights-grid { --light-size: 86px; }
+  .main { grid-template-rows: auto 1fr 44px 116px; }
+  .ready-slot { min-height: 116px; }
+  .ready-prompt { flex-direction: column; text-align: center; gap: 8px; padding: 10px 14px; }
 }
 @media (max-width: 460px) {
   #app { padding-left: 24px; padding-right: 24px; }
@@ -180,7 +196,7 @@ button, kbd { -webkit-user-select: none; user-select: none; }
 }
 @media (max-height: 660px) {
   #app { padding-top: 28px; padding-bottom: 12px; gap: 10px; grid-template-rows: 44px 22px 1fr auto; }
-  .main { padding-top: 6px; gap: 10px; grid-template-rows: auto 1fr 36px; }
+  .main { padding-top: 6px; gap: 10px; grid-template-rows: auto 1fr 36px minmax(88px, auto); }
   .title { font-size: 27px; margin-bottom: 7px; }
   .board { min-height: 276px; }
   .sudoku-grid { grid-template-columns: repeat(4, 54px); }

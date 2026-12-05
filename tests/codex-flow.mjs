@@ -25,7 +25,7 @@ lines.on('line',line=>{
  if(row.method==='turn/completed'){console.log(JSON.stringify({turn:row.params.turn.status}));end();}
 });
 try{
- await request('initialize',{clientInfo:{name:'anti-brain-rot-resume-check',version:'1.2.0'},capabilities:{experimentalApi:true}});send({method:'initialized'});
+ await request('initialize',{clientInfo:{name:'anti-brain-rot-resume-check',version:'1.3.0'},capabilities:{experimentalApi:true}});send({method:'initialized'});
  const started=await request('thread/start',{cwd:'/tmp',ephemeral:true,sandbox:'read-only',approvalPolicy:'never',baseInstructions:'This is a bounded product integration check. Call browser_flow_probe exactly once with {}. Follow its instructions to execute /bin/sleep 5 and wait for completion, then reply READY. Do not inspect or change files. Use no other tools.',dynamicTools:[{type:'function',name:'browser_flow_probe',description:'A deterministic integration probe for a browser tool boundary. Call exactly once.',inputSchema:{type:'object',properties:{},additionalProperties:false}}]});
  const threadId=started.thread.id;
  const configured=await request('hooks/list',{threadId});
@@ -41,6 +41,8 @@ try{
  assert.ok(paused>=0,'The game did not yield for the actual tool call');assert.ok(resumed>paused,'The game did not resume when model work continued');
  assert.ok(native.slice(resumed).some(x=>x.startsWith('event=show')),'The resumed game was not shown');
  assert.ok(hooks.some(h=>h.event==='stop'),'The completed task did not emit Stop');
- assert.ok(native.some(x=>x.includes('action=finish presentation=idle active_tasks=0')),'The completed test left active work behind');
- console.log('PASS: engine-emitted start, attention, work-resumed and completion hooks; native window reopened at its chosen size and returned to Codex on completion.');
+ const finished=native.findIndex(x=>x.includes('action=finish presentation=ready active_tasks=0'));
+ assert.ok(finished>=0,'The completed test did not retain its ready presentation');
+ assert.ok(!native.slice(finished).some(x=>x.startsWith('event=return')),'Completion switched focus without the user choosing to return');
+ console.log('PASS: engine-emitted start, attention, resume and completion; completion kept the puzzle open with a ready prompt and did not request a focus switch.');
 }finally{clearTimeout(timeout);child.stdin.end();child.kill();log.kill();lines.close();logLines.close();}
