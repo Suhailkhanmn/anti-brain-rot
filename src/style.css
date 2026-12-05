@@ -52,6 +52,15 @@ button:disabled { cursor: default; }
 button, kbd { -webkit-user-select: none; user-select: none; }
 #app { min-height: 100dvh; width: 100%; max-width: 1120px; margin: auto; padding: 42px 40px 24px; display: grid; grid-template-rows: 44px 24px 1fr auto; gap: 20px; }
 .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.header-actions { display: flex; align-items: center; gap: 16px; }
+.fullscreen-toggle { min-height: 44px; padding: 8px 0; border: 0; background: none; color: var(--muted); font-size: 13px; }
+.fullscreen-toggle:hover { color: var(--ink); }
+.escape-key[hidden] { display: none; }
+@media (max-width: 680px) {
+  .header { align-items: flex-start; }
+  .header-actions { flex-direction: column-reverse; gap: 0; align-items: flex-end; }
+  .header-actions .back, .header-actions .fullscreen-toggle { min-height: 28px; padding: 4px 0; font-size: 12px; }
+}
 .brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; letter-spacing: -.45px; white-space: nowrap; }
 .mark { display: grid; grid-template-columns: repeat(2, 8px); gap: 3px; width: 19px; height: 19px; transform: rotate(-9deg); }
 .mark span { display: block; background: var(--accent); border-radius: 3px; }

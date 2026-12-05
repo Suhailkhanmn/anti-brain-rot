@@ -91,6 +91,8 @@ func runEstimate() throws {
 @MainActor final class AntiBrainRotDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var webView: WKWebView?
+    private var video: VideoPane?
+    private var presentation: WindowPresentation = WindowPresentation(prefersFullscreen: true)
     private var statusItem: NSStatusItem?
     private var work: WorkLedger = WorkLedger()
     private var context: WorkContext? { work.current }
@@ -101,8 +103,10 @@ func runEstimate() throws {
     private let codexBundleID: String = "com.openai.codex"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
         paused = UserDefaults.standard.bool(forKey: "interlude.paused")
+        let preference: Any? = UserDefaults.standard.object(forKey: "interlude.fullscreen")
+        presentation = WindowPresentation(prefersFullscreen: preference == nil || UserDefaults.standard.bool(forKey: "interlude.fullscreen"))
         configureMenu()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostTerminated(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -157,6 +161,29 @@ func runEstimate() throws {
         menu.addItem(quit)
         item.menu = menu
         statusItem = item
+        let main: NSMenu = NSMenu()
+        let applicationItem: NSMenuItem = NSMenuItem()
+        let applicationMenu: NSMenu = NSMenu(title: "Anti Brain Rot")
+        let mainQuit: NSMenuItem = NSMenuItem(title: "Quit Anti Brain Rot", action: #selector(quitApp), keyEquivalent: "q")
+        mainQuit.target = self
+        applicationMenu.addItem(mainQuit)
+        applicationItem.submenu = applicationMenu
+        main.addItem(applicationItem)
+        let viewItem: NSMenuItem = NSMenuItem()
+        let viewMenu: NSMenu = NSMenu(title: "View")
+        let fullscreen: NSMenuItem = NSMenuItem(title: "Toggle Full Screen", action: #selector(toggleFullscreen), keyEquivalent: "f")
+        fullscreen.keyEquivalentModifierMask = [.command, .control]
+        fullscreen.target = self
+        viewMenu.addItem(fullscreen)
+        viewItem.submenu = viewMenu
+        main.addItem(viewItem)
+        NSApp.mainMenu = main
+    }
+
+    @objc private func toggleFullscreen() {
+        guard window?.isVisible == true else { return }
+        apply(presentation.toggleFullscreen())
+        syncFullscreen()
     }
 
     @objc private func togglePause() {
@@ -215,8 +242,7 @@ func runEstimate() throws {
         if window == nil { try createWindow() }
         guard let window else { throw AntiBrainRotError.missingResource("window") }
         updateWeb()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        apply(presentation.show())
         logger.notice("event=show state=working width=\(Int(window.frame.width)) height=\(Int(window.frame.height))")
     }
 
@@ -229,19 +255,29 @@ func runEstimate() throws {
         let view: WKWebView = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         view.setValue(false, forKey: "drawsBackground")
-        let panel: NSWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let panel: NSWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         panel.title = "Anti Brain Rot"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 420, height: 620)
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.minSize = NSSize(width: 960, height: 660)
+        panel.collectionBehavior = [.fullScreenPrimary]
         panel.backgroundColor = NSColor.windowBackgroundColor
-        panel.contentView = view
+        guard let videoURL: URL = Bundle.main.url(forResource: "video", withExtension: "html", subdirectory: "web") else { throw AntiBrainRotError.missingResource("video player") }
+        let videoPane: VideoPane = VideoPane(html: try String(contentsOf: videoURL, encoding: .utf8))
+        let split: NSStackView = NSStackView(views: [view, videoPane.view])
+        split.orientation = .horizontal
+        split.distribution = .fillEqually
+        split.alignment = .height
+        split.spacing = 1
+        split.wantsLayer = true
+        split.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        panel.contentView = split
+        video = videoPane
         panel.delegate = self
         if let screen: NSScreen = NSScreen.main {
             let area: NSRect = screen.visibleFrame
-            panel.minSize = NSSize(width: min(640, area.width - 80), height: min(620, area.height - 64))
+            panel.minSize = NSSize(width: min(960, area.width - 80), height: min(660, area.height - 64))
             if !panel.setFrameUsingName("AntiBrainRot.PlayWindow") {
                 panel.setFrame(area.insetBy(dx: 40, dy: 32), display: false)
             }
@@ -264,13 +300,74 @@ func runEstimate() throws {
     }
 
     private func hide(_ returnToHost: Bool) {
-        window?.orderOut(nil)
-        if returnToHost, let host {
-            let activated: Bool = host.activate(options: [])
-            if activated { logger.notice("event=return focus=codex") }
-            else { logger.error("event=return_failed reason=host_activation_failed") }
+        video?.suspend()
+        apply(returnToHost ? presentation.returnToHost() : presentation.hide())
+    }
+
+    private func apply(_ effects: [WindowEffect]) {
+        for effect in effects {
+            logger.notice("event=window_effect effect=\(String(describing: effect), privacy: .public) phase=\(String(describing: self.presentation.phase), privacy: .public)")
+            switch effect {
+            case .show:
+                window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                video?.resume()
+            case .enterFullscreen, .exitFullscreen:
+                window?.toggleFullScreen(nil)
+            case .hide, .hideAndReturn:
+                window?.orderOut(nil)
+                video?.suspend()
+                if effect == .hideAndReturn, let host {
+                    let activated: Bool = host.activate(options: [])
+                    if activated { logger.notice("event=return focus=codex") }
+                    else { logger.error("event=return_failed reason=host_activation_failed") }
+                }
+            }
         }
     }
+
+    private func syncFullscreen() {
+        UserDefaults.standard.set(presentation.prefersFullscreen, forKey: "interlude.fullscreen")
+        guard ready, let webView else { return }
+        let active: Bool = window?.styleMask.contains(.fullScreen) == true
+        webView.evaluateJavaScript("window.interlude.setFullscreen(\(active))") { [weak self] _, error in
+            if let error { MainActor.assumeIsolated { self?.report(error) } }
+        }
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) { logger.notice("event=fullscreen state=entering"); presentation.willEnterFullscreen() }
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        logger.notice("event=fullscreen state=entered")
+        syncFullscreen()
+        apply(presentation.didEnterFullscreen())
+    }
+    func windowWillExitFullScreen(_ notification: Notification) { logger.notice("event=fullscreen state=exiting"); presentation.willExitFullscreen(); syncFullscreen() }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        logger.notice("event=fullscreen state=exited")
+        let effects: [WindowEffect] = presentation.didExitFullscreen()
+        syncFullscreen()
+        DispatchQueue.main.async { [weak self] in self?.apply(effects) }
+    }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        presentation.failedToEnterFullscreen()
+        syncFullscreen()
+        logger.error("event=fullscreen_failed operation=enter")
+        let alert: NSAlert = NSAlert()
+        alert.messageText = "Full screen couldn’t open."
+        alert.informativeText = "Try the Full screen button again. Your puzzle is saved."
+        alert.runModal()
+    }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        presentation.failedToExitFullscreen()
+        syncFullscreen()
+        logger.error("event=fullscreen_failed operation=exit")
+        let alert: NSAlert = NSAlert()
+        alert.messageText = "Full screen couldn’t close."
+        alert.informativeText = "Use the green window button to leave full screen, then switch back to Codex. Your puzzle is saved."
+        alert.runModal()
+    }
+    func windowDidMiniaturize(_ notification: Notification) { video?.suspend() }
+    func windowDidDeminiaturize(_ notification: Notification) { video?.resume() }
 
     private func finish(_ returnToHost: Bool) {
         hide(returnToHost)
@@ -284,10 +381,15 @@ func runEstimate() throws {
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
         guard let body: [String: String] = message.body as? [String: String], let action: String = body["action"] else { report(AntiBrainRotError.invalidInput("game message")); return }
         switch action {
-        case "ready": ready = true; updateWeb()
+        case "ready": ready = true; updateWeb(); syncFullscreen()
         case "dismiss": work.dismiss(); hide(true)
+        case "fullscreen": toggleFullscreen()
+        case "escape":
+            if presentation.phase != .windowed { apply(presentation.toggleFullscreen()); syncFullscreen() }
+            else { work.dismiss(); hide(true) }
         case "error": logger.error("event=game_error detail=\(body["detail"] ?? "Unknown game error", privacy: .private)")
         default: report(AntiBrainRotError.invalidInput("game action"))
         }

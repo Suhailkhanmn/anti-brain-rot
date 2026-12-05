@@ -1,9 +1,9 @@
 import { gameForEstimate, makeLights, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights, type GameKind, type SequencePuzzle, type SudokuPuzzle } from "./games";
 import { themes, parseThemeSelection, type ThemeSelection } from "./themes";
 
-type NativeMessage = { action: "dismiss" | "ready" | "error"; detail?: string };
+type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape"; detail?: string };
 type WorkContext = { session: string; turn: string; seconds: number | null; state: "working" | "waiting" | "finished" };
-type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (context: WorkContext) => void } };
+type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (context: WorkContext) => void; setFullscreen: (active: boolean) => void } };
 type RoundState = { kind: GameKind; sequence: SequencePuzzle | null; memory: number[]; matched: number[]; lights: boolean[]; sudoku: SudokuPuzzle | null; entries: number[]; solved: boolean };
 type ColorMode = "playful" | "quiet";
 const nativeWindow: NativeWindow = window as NativeWindow;
@@ -19,6 +19,17 @@ let colorMode: ColorMode = "playful";
 let dismissedReady: string | null = null;
 let announcedReady: string | null = null;
 let selectedTheme: ThemeSelection = "system";
+let fullscreenActive: boolean = false;
+
+function syncFullscreen(): void {
+  const control: HTMLButtonElement | null = root.querySelector<HTMLButtonElement>(".fullscreen-toggle");
+  if (control) {
+    control.textContent = fullscreenActive ? "Exit full screen" : "Full screen";
+    control.setAttribute("aria-pressed", String(fullscreenActive));
+  }
+  const hint: HTMLElement | null = root.querySelector<HTMLElement>(".escape-key");
+  if (hint) hint.hidden = fullscreenActive;
+}
 
 function native(message: NativeMessage): void {
   nativeWindow.webkit?.messageHandlers.interlude.postMessage(message);
@@ -414,7 +425,9 @@ function render(): void {
   const escape: HTMLElement = element("kbd", "escape-key", "esc");
   escape.setAttribute("aria-hidden", "true");
   back.append(escape);
-  header.append(brand, back);
+  const actions: HTMLElement = element("div", "header-actions", "");
+  actions.append(button("Full screen", "fullscreen-toggle", (): void => native({ action: "fullscreen" })), back);
+  header.append(brand, actions);
   root.append(header);
   const strip: HTMLElement = element("div", "work-strip", "");
   const status: HTMLElement = element("p", "work-status", "");
@@ -467,6 +480,7 @@ function render(): void {
   footer.append(options);
   root.append(footer);
   syncWorkState();
+  syncFullscreen();
   restoreFocus(focus);
 }
 
@@ -478,11 +492,11 @@ nativeWindow.interlude = { update(value: unknown): void {
   } else if (round) {
     syncWorkState();
   }
-} };
+}, setFullscreen(active: boolean): void { fullscreenActive = active; syncFullscreen(); } };
 
 document.addEventListener("keydown", (event: KeyboardEvent): void => {
   if (event.target instanceof HTMLSelectElement) return;
-  if (event.key === "Escape") { native({ action: "dismiss" }); return; }
+  if (event.key === "Escape") { event.preventDefault(); native({ action: "escape" }); return; }
   if (round?.kind === "sudoku" && !round.solved && /^[1-4]$/.test(event.key)) { event.preventDefault(); enterSudoku(Number(event.key)); }
   if (round?.kind === "sudoku" && !round.solved && ["Backspace", "Delete", "0"].includes(event.key)) { event.preventDefault(); enterSudoku(0); }
 });

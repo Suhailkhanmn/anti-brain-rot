@@ -5,12 +5,15 @@ A little play while Codex works. Minimal brain games open during work, then show
 - Number patterns, matching pairs, lights out, and mini Sudoku.
 - Difficulty follows Codex’s approximate work duration.
 - Unfinished puzzles stay on your Mac.
-- No accounts, analytics, or network requests from the game.
+- Puzzles stay local. A separate, muted Subway Surfers video loops through YouTube’s privacy-enhanced player and requires an internet connection.
+- A true macOS full-screen view, split equally between puzzle and video; your full-screen choice is remembered.
 - All 19 built-in VS Code color palettes, a saved **Theme** picker, **System** appearance, and a separate **Quiet colors** preference.
 
 [Design principles and source review](docs/attention-friendly-design.md).
 
 Theme palettes come from [Microsoft VS Code 1.149.0](https://github.com/microsoft/vscode/tree/1.149.0/extensions), including registered defaults for omitted colors. Text and puzzle-control contrast is adapted for readability. Microsoft’s MIT notice is included in `LICENSES/microsoft-vscode.txt` and the app bundle.
+
+The video is [Subway Surfers’ portrait gameplay](https://www.youtube.com/watch?v=QPW3XwBoQlw), embedded from the official channel. Its player has a separate temporary browser store and no access to puzzle storage or the game’s native bridge. YouTube may show its own controls or advertising.
 
 ## Install
 
@@ -23,9 +26,9 @@ npm run build
 npm run install:plugin
 ```
 
-Review and trust the seven plugin hooks in Codex’s `/hooks` browser, then fully quit and reopen Codex once so existing chats load the plugin. After that, games open automatically for tasks in every project, including when another app is in front. When work finishes, a highlighted **Codex is ready** prompt appears below the puzzle. Choose **Switch to Codex** or **Keep playing**; completion never takes focus away from your puzzle. Questions and approvals return you to Codex, and the game returns when work resumes. Overlapping tasks share one uninterrupted puzzle until the remaining work finishes. Time estimates choose the next puzzle; they never replace the one you are solving. The window opens large and remembers your size. Use **Back to Codex** or Escape at any time; the menu bar also lets you pause automatic games.
+Review and trust the seven plugin hooks in Codex’s `/hooks` browser, then fully quit and reopen Codex once so existing chats load the plugin. After that, games open automatically for tasks in every project, including when another app is in front. When work finishes, a highlighted **Codex is ready** prompt appears below the puzzle. Choose **Switch to Codex** or **Keep playing**; completion never takes focus away from your puzzle. Questions and approvals return you to Codex, and the game returns when work resumes. Overlapping tasks share one uninterrupted puzzle until the remaining work finishes. Time estimates choose the next puzzle; they never replace the one you are solving. The app opens in native full screen, with the puzzle on the left and video on the right. **Exit full screen** or Escape leaves full screen; your choice and window size are remembered. **Back to Codex** returns immediately (Escape also returns when windowed). Video pauses while the app is hidden and resumes without restarting when work continues. YouTube’s controls let you pause or unmute it; the menu bar also lets you pause automatic games.
 
-The installer generates machine-specific hook and MCP configuration locally. Those files are excluded from Git. The existing `interlude` integration identifiers remain stable to preserve saved puzzles. The companion app and hook bundle are versioned independently so palette-only releases can retain the reviewed hook bundle. Codex can require a fresh hook review when the hook bundle changes.
+The installer generates machine-specific hook and MCP configuration locally. Those files are excluded from Git. The existing `interlude` integration identifiers remain stable to preserve saved puzzles. The companion app and hook bundle are versioned independently so interface-only releases can retain the reviewed hook bundle. Codex can require a fresh hook review when the hook bundle changes.
 
 ## Check
 

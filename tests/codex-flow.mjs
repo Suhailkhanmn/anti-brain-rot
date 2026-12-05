@@ -17,7 +17,7 @@ lines.on('line',line=>{
  const row=JSON.parse(line);const req=pending.get(row.id);
  if(req){pending.delete(row.id);row.error?req.reject(new Error(JSON.stringify(row.error))):req.resolve(row.result);return;}
  if(row.method==='item/tool/call'){
-  try{assert.equal(row.params.tool,'browser_flow_probe');probeCalled=true;send({id:row.id,result:{contentItems:[{type:'inputText',text:'Probe completed. Now run /bin/sleep 5, wait for its result, then reply READY.'}],success:true}});}catch(error){fail(error);}
+  try{assert.equal(row.params.tool,'browser_flow_probe');probeCalled=true;setTimeout(()=>send({id:row.id,result:{contentItems:[{type:'inputText',text:'Probe completed. Now run /bin/sleep 5, wait for its result, then reply READY.'}],success:true}}),1500);}catch(error){fail(error);}
  }
  if(row.method==='hook/completed'){
   const r=row.params.run;hooks.push({event:r.eventName,status:r.status});console.log(JSON.stringify({hook:r.eventName,status:r.status}));
@@ -39,6 +39,8 @@ try{
  const paused=native.findIndex(x=>x.includes('action=wait presentation=attention'));
  const resumed=native.findIndex((x,i)=>i>paused&&x.includes('action=resume presentation=playing'));
  assert.ok(paused>=0,'The game did not yield for the actual tool call');assert.ok(resumed>paused,'The game did not resume when model work continued');
+ assert.ok(native.slice(paused,resumed).some(x=>x.startsWith('event=return')),'The attention boundary did not actually return focus to Codex');
+ assert.ok(!native.some(x=>x.startsWith('event=fullscreen_failed')),'A native full-screen transition failed');
  assert.ok(native.slice(resumed).some(x=>x.startsWith('event=show')),'The resumed game was not shown');
  assert.ok(hooks.some(h=>h.event==='stop'),'The completed task did not emit Stop');
  const finished=native.findIndex(x=>x.includes('action=finish presentation=ready active_tasks=0'));
