@@ -97,7 +97,8 @@ import WebKit
         guard message.frameInfo.isMainFrame, let body: [String: String] = message.body as? [String: String] else { return }
         switch body["action"] {
         case "ready": ready = true; updatePlayback()
-        case "playing": logger.notice("event=video_playing provider=youtube muted=\(body["muted"] ?? "unknown", privacy: .public) seconds=\(body["seconds"] ?? "unknown", privacy: .public)")
+        case "playing": logger.notice("event=video_playing provider=youtube muted=\(body["muted"] ?? "unknown", privacy: .public) seconds=\(body["seconds"] ?? "unknown", privacy: .public) rate=\(body["rate"] ?? "unknown", privacy: .public)")
+        case "playback-rate": logger.notice("event=video_rate provider=youtube rate=\(body["rate"] ?? "unknown", privacy: .public)")
         case "error": showFailure(NSError(domain: "AntiBrainRot.Video", code: Int(body["code"] ?? "") ?? -1, userInfo: [NSLocalizedDescriptionKey: body["detail"] ?? "YouTube could not play this video."]))
         default: logger.error("event=video_message_invalid")
         }

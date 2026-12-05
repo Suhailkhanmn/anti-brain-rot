@@ -1,10 +1,12 @@
-type VideoMessage = { action: "ready" | "playing" | "error"; muted?: string; seconds?: string; code?: string; detail?: string };
-type YouTubePlayer = { playVideo: () => void; pauseVideo: () => void; mute: () => void; isMuted: () => boolean; getPlayerState: () => number; getCurrentTime: () => number };
+type VideoMessage = { action: "ready" | "playing" | "playback-rate" | "error"; muted?: string; seconds?: string; rate?: string; code?: string; detail?: string };
+type YouTubePlayer = { playVideo: () => void; pauseVideo: () => void; mute: () => void; isMuted: () => boolean; getPlayerState: () => number; getCurrentTime: () => number; getPlaybackRate: () => number; setPlaybackRate: (rate: number) => void };
 type PlayerEvent = { target: YouTubePlayer };
 type StateEvent = PlayerEvent & { data: number };
-type PlayerOptions = { host: string; videoId: string; width: string; height: string; playerVars: Record<string, string | number>; events: { onReady: (event: PlayerEvent) => void; onStateChange: (event: StateEvent) => void; onError: (event: StateEvent) => void } };
+type PlayerOptions = { host: string; videoId: string; width: string; height: string; playerVars: Record<string, string | number>; events: { onReady: (event: PlayerEvent) => void; onStateChange: (event: StateEvent) => void; onPlaybackRateChange: (event: StateEvent) => void; onError: (event: StateEvent) => void } };
 type VideoWindow = Window & { webkit: { messageHandlers: { video: { postMessage: (message: VideoMessage) => void } } }; YT?: { Player: new (id: string, options: PlayerOptions) => YouTubePlayer }; onYouTubeIframeAPIReady?: () => void; loopVideo?: { resume: () => void; suspend: () => void } };
 const videoWindow: VideoWindow = window as unknown as VideoWindow;
+const videoId: string = "AwQSObT2VCo";
+const playbackRate: number = 2;
 let player: YouTubePlayer | null = null;
 let visible: boolean = false;
 let wantsPlayback: boolean = true;
@@ -29,21 +31,23 @@ videoWindow.loopVideo = {
 videoWindow.onYouTubeIframeAPIReady = (): void => {
   if (!videoWindow.YT) throw new Error("The YouTube player API did not load.");
   new videoWindow.YT.Player("player", {
-    host: "https://www.youtube-nocookie.com", videoId: "QPW3XwBoQlw", width: "100%", height: "100%",
-    playerVars: { autoplay: 0, loop: 1, playlist: "QPW3XwBoQlw", playsinline: 1, rel: 0, fs: 0, disablekb: 1, origin: "https://com.suhail.interlude" },
+    host: "https://www.youtube-nocookie.com", videoId, width: "100%", height: "100%",
+    playerVars: { autoplay: 0, loop: 1, playlist: videoId, start: 30, playsinline: 1, rel: 0, fs: 0, disablekb: 1, origin: "https://com.suhail.interlude" },
     events: {
-      onReady(event: PlayerEvent): void { if (initialization !== null) clearTimeout(initialization); player = event.target; player.mute(); notify({ action: "ready" }); },
+      onReady(event: PlayerEvent): void { if (initialization !== null) clearTimeout(initialization); player = event.target; player.mute(); player.setPlaybackRate(playbackRate); notify({ action: "ready" }); },
       onStateChange(event: StateEvent): void {
         if (event.data === 1) {
           if (!visible) { hostPausePending = true; event.target.pauseVideo(); return; }
+          if (event.target.getPlaybackRate() !== playbackRate) event.target.setPlaybackRate(playbackRate);
           wantsPlayback = true;
-          notify({ action: "playing", muted: String(event.target.isMuted()), seconds: String(Math.floor(event.target.getCurrentTime())) });
+          notify({ action: "playing", muted: String(event.target.isMuted()), seconds: String(Math.floor(event.target.getCurrentTime())), rate: String(event.target.getPlaybackRate()) });
         }
         if (event.data === 2) {
           if (hostPausePending) hostPausePending = false;
           else if (visible) wantsPlayback = false;
         }
       },
+      onPlaybackRateChange(event: StateEvent): void { notify({ action: "playback-rate", rate: String(event.data) }); },
       onError(event: StateEvent): void {
         const messages: Record<number, string> = { 5: "This browser couldn’t play the video.", 100: "This Subway Surfers video is no longer available.", 101: "YouTube has disabled embedded playback for this video.", 150: "YouTube has disabled embedded playback for this video.", 153: "YouTube couldn’t verify this player’s app identity." };
         failed(messages[event.data] ?? `YouTube couldn’t play the video (error ${event.data}).`, String(event.data));

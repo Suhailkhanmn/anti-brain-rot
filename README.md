@@ -5,7 +5,7 @@ A little play while Codex works. Minimal brain games open during work, then show
 - Number patterns, matching pairs, lights out, and mini Sudoku.
 - Difficulty follows Codex’s approximate work duration.
 - Unfinished puzzles stay on your Mac.
-- Puzzles stay local. A separate, muted Subway Surfers video loops through YouTube’s privacy-enhanced player and requires an internet connection.
+- Puzzles stay local. A separate, muted Subway Surfers video plays at 2× speed and loops through YouTube’s privacy-enhanced player. It requires an internet connection.
 - A true macOS full-screen view, split equally between puzzle and video; your full-screen choice is remembered.
 - All 19 built-in VS Code color palettes, a saved **Theme** picker, **System** appearance, and a separate **Quiet colors** preference.
 
@@ -13,7 +13,7 @@ A little play while Codex works. Minimal brain games open during work, then show
 
 Theme palettes come from [Microsoft VS Code 1.149.0](https://github.com/microsoft/vscode/tree/1.149.0/extensions), including registered defaults for omitted colors. Text and puzzle-control contrast is adapted for readability. Microsoft’s MIT notice is included in `LICENSES/microsoft-vscode.txt` and the app bundle.
 
-The video is [Subway Surfers’ portrait gameplay](https://www.youtube.com/watch?v=QPW3XwBoQlw), embedded from the official channel. Its player has a separate temporary browser store and no access to puzzle storage or the game’s native bridge. YouTube may show its own controls or advertising.
+The video is [portrait Subway Surfers gameplay by Orbital — No Copyright Gameplay](https://www.youtube.com/watch?v=AwQSObT2VCo), embedded from the creator’s channel, beginning 30 seconds into the run at 2× speed. Its player has a separate temporary browser store and no access to puzzle storage or the game’s native bridge. YouTube may show its own controls or advertising.
 
 ## Install
 
