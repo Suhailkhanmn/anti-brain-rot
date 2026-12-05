@@ -64,6 +64,7 @@ func runHook() throws {
     case "UserPromptSubmit": action = "start"
     case "Stop", "Interrupt", "SessionEnd": action = "finish"
     case "PermissionRequest", "PreToolUse": action = "wait"
+    case "PreModelRequest": action = "resume"
     default: throw AntiBrainRotError.invalidInput("unsupported hook event")
     }
     try sendEvent(action, session, turn, nil)
@@ -120,7 +121,6 @@ func runEstimate() throws {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if context != nil { showCurrent() }
         return false
     }
 
@@ -162,7 +162,7 @@ func runEstimate() throws {
         paused.toggle()
         UserDefaults.standard.set(paused, forKey: "interlude.paused")
         statusItem?.menu?.item(withTag: 1)?.title = paused ? "Resume automatic games" : "Pause automatic games"
-        if paused { hide(true) }
+        if paused { work.clear(); hide(true) }
     }
 
     @objc private func quitApp() {
@@ -172,6 +172,7 @@ func runEstimate() throws {
 
     @objc private func showCurrent() {
         guard !paused, context != nil else { return }
+        guard work.present() == .open else { return }
         do { try show() } catch { report(error) }
     }
 
@@ -180,39 +181,40 @@ func runEstimate() throws {
         let query: [URLQueryItem] = parts.queryItems ?? []
         let session: String = try validatedIdentifier(query.first(where: { $0.name == "session" })?.value ?? "", "session")
         let turn: String = try validatedIdentifier(query.first(where: { $0.name == "turn" })?.value ?? "", "turn")
+        let change: PresentationChange
         switch action {
         case "start":
             guard !paused else { return }
-            guard work.start(session, turn) else { return }
             host = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first
-            try show()
+            change = work.start(session, turn)
         case "estimate":
             guard let raw: String = query.first(where: { $0.name == "seconds" })?.value, let seconds: Int = Int(raw), (5...14400).contains(seconds) else { throw AntiBrainRotError.invalidInput("seconds") }
             work.estimate(session, turn, seconds)
-            updateWeb()
+            change = .refresh
         case "finish":
-            guard work.finish(session, turn) else { return }
-            if context == nil { finish(true) }
-            else { updateWeb() }
+            change = work.finish(session, turn)
         case "wait":
-            guard work.wait(session, turn) else { return }
-            hide(true)
+            change = work.wait(session, turn)
+        case "resume":
+            change = work.resume(session, turn)
         default: throw AntiBrainRotError.invalidInput("unknown action")
+        }
+        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count)")
+        switch change {
+        case .open: try show()
+        case .refresh: updateWeb()
+        case .hide: hide(true)
+        case .none: break
         }
     }
 
     private func show() throws {
         if window == nil { try createWindow() }
         guard let window else { throw AntiBrainRotError.missingResource("window") }
-        if let screen: NSScreen = NSScreen.main {
-            let area: NSRect = screen.visibleFrame
-            let size: NSSize = NSSize(width: min(640, area.width - 48), height: min(700, area.height - 48))
-            window.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height), display: true)
-        }
         updateWeb()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        logger.notice("event=show state=working")
+        logger.notice("event=show state=working width=\(Int(window.frame.width)) height=\(Int(window.frame.height))")
     }
 
     private func createWindow() throws {
@@ -234,6 +236,14 @@ func runEstimate() throws {
         panel.backgroundColor = NSColor.windowBackgroundColor
         panel.contentView = view
         panel.delegate = self
+        if let screen: NSScreen = NSScreen.main {
+            let area: NSRect = screen.visibleFrame
+            panel.minSize = NSSize(width: min(640, area.width - 80), height: min(620, area.height - 64))
+            if !panel.setFrameUsingName("AntiBrainRot.PlayWindow") {
+                panel.setFrame(area.insetBy(dx: 40, dy: 32), display: false)
+            }
+        }
+        panel.setFrameAutosaveName("AntiBrainRot.PlayWindow")
         window = panel
         webView = view
         view.loadFileURL(html, allowingReadAccessTo: html.deletingLastPathComponent())
@@ -265,6 +275,7 @@ func runEstimate() throws {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        work.dismiss()
         hide(true)
         return false
     }
@@ -273,7 +284,7 @@ func runEstimate() throws {
         guard let body: [String: String] = message.body as? [String: String], let action: String = body["action"] else { report(AntiBrainRotError.invalidInput("game message")); return }
         switch action {
         case "ready": ready = true; updateWeb()
-        case "dismiss": hide(true)
+        case "dismiss": work.dismiss(); hide(true)
         case "error": logger.error("event=game_error detail=\(body["detail"] ?? "Unknown game error", privacy: .private)")
         default: report(AntiBrainRotError.invalidInput("game action"))
         }

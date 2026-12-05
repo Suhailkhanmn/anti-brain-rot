@@ -21,7 +21,7 @@ npm run build
 npm run install:plugin
 ```
 
-Review and trust the six plugin hooks in Codex’s `/hooks` browser, then fully quit and reopen Codex once so existing chats load the plugin. After that, games open automatically for tasks in every project, including when another app is in front. Completion and interruption close the game immediately; questions and approvals return you to Codex. Overlapping tasks keep the game open until the remaining work finishes. Use **Back to Codex** or Escape at any time; the menu bar also lets you pause automatic games.
+Review and trust the seven plugin hooks in Codex’s `/hooks` browser, then fully quit and reopen Codex once so existing chats load the plugin. After that, games open automatically for tasks in every project, including when another app is in front. Completion and interruption close the game immediately; questions and approvals return you to Codex. After a question, approval, or computer-use step, the game returns when Codex resumes. Overlapping tasks share one uninterrupted puzzle until the remaining work finishes. Time estimates choose the next puzzle; they never replace the one you are solving. The window opens large and remembers your size. Use **Back to Codex** or Escape at any time; the menu bar also lets you pause automatic games.
 
 The installer generates machine-specific hook and MCP configuration locally. Those files are excluded from Git. The existing `interlude` integration identifiers remain stable to preserve saved puzzles. Codex can require a fresh hook review after an update.
 
@@ -34,4 +34,4 @@ npm run test:installed
 npm run verify:installed
 ```
 
-The last two checks require the installed Mac app. The build produces `dist/Anti-Brain-Rot.zip` with an ad hoc signed local application; this is not an Apple-notarized public installer.
+The last two checks require the installed Mac app. `npm run test:codex` additionally uses the signed-in Codex runtime for a temporary real task, checking automatic start, tool attention, resume, and completion. It opens and closes the game without changing puzzle progress. The build produces `dist/Anti-Brain-Rot.zip` with an ad hoc signed local application; this is not an Apple-notarized public installer.

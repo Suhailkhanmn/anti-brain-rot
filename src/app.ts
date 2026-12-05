@@ -14,7 +14,6 @@ let selected: number | null = null;
 let mismatchTimer: ReturnType<typeof setTimeout> | null = null;
 let generation: number = 0;
 let lastStorageError: string | null = null;
-let interacted: boolean = false;
 let colorMode: ColorMode = "playful";
 
 function native(message: NativeMessage): void {
@@ -72,7 +71,11 @@ function restoreFocus(selector: string | null): void {
 
 function save(): void {
   if (!round) return;
-  try { localStorage.setItem(`interlude.round.${round.kind}`, JSON.stringify(round)); lastStorageError = null; }
+  try {
+    localStorage.setItem(`interlude.round.${round.kind}`, JSON.stringify(round));
+    localStorage.setItem("interlude.activeKind", round.kind);
+    lastStorageError = null;
+  }
   catch (error: unknown) {
     lastStorageError = "Your puzzle could not be saved on this Mac.";
     native({ action: "error", detail: error instanceof Error ? error.message : "Local storage failed" });
@@ -98,7 +101,6 @@ function readSavedRound(kind: GameKind): RoundState | null {
 function nextRound(): void {
   generation += 1;
   if (mismatchTimer) clearTimeout(mismatchTimer);
-  interacted = false;
   revealed = [];
   selected = null;
   const kind: GameKind = gameForEstimate(context.seconds);
@@ -113,8 +115,11 @@ function openRound(): void {
   if (mismatchTimer) clearTimeout(mismatchTimer);
   revealed = [];
   selected = null;
-  interacted = false;
-  try { round = readSavedRound(gameForEstimate(context.seconds)); }
+  try {
+    const activeKind: string | null = localStorage.getItem("interlude.activeKind");
+    if (activeKind !== null && !["sequence", "memory", "lights", "sudoku"].includes(activeKind)) throw new Error("The saved puzzle selection is invalid.");
+    round = readSavedRound((activeKind as GameKind | null) ?? gameForEstimate(context.seconds));
+  }
   catch (error: unknown) {
     round = null;
     native({ action: "error", detail: error instanceof Error ? error.message : "Saved puzzle failed" });
@@ -162,7 +167,6 @@ function renderSequence(board: HTMLElement): void {
   const choices: HTMLElement = element("div", "choices", "");
   for (const value of puzzle.choices) {
     const choice: HTMLButtonElement = button(String(value), "choice", (): void => {
-      interacted = true;
       if (value === puzzle.answer) complete();
       else {
         choice.classList.add("incorrect");
@@ -186,7 +190,6 @@ const memoryNames: string[] = ["circle", "triangle", "diamond", "cross", "waves"
 
 function flipCard(index: number): void {
   if (!round || revealed.length === 2 || round.matched.includes(index) || revealed.includes(index)) return;
-  interacted = true;
   revealed.push(index);
   if (revealed.length === 2) {
     if (round.memory[revealed[0]!] === round.memory[revealed[1]!]) {
@@ -233,7 +236,6 @@ function renderLights(board: HTMLElement): void {
   for (const [index, on] of round.lights.entries()) {
     const light: HTMLButtonElement = button("", `light${on ? " on" : ""}`, (): void => {
       if (!round) return;
-      interacted = true;
       round.lights = toggleLights(round.lights, index);
       save();
       if (round.lights.every((value: boolean): boolean => !value)) complete();
@@ -251,7 +253,6 @@ function renderLights(board: HTMLElement): void {
 
 function enterSudoku(value: number): void {
   if (!round?.sudoku || selected === null || round.sudoku.clues[selected]) return;
-  interacted = true;
   if (value && !sudokuCandidates(round.entries, selected).includes(value)) {
     feedback(`${value} is already in this row, column, or box.`);
     return;
@@ -267,7 +268,7 @@ function renderSudoku(board: HTMLElement): void {
   const grid: HTMLElement = element("div", "sudoku-grid", "");
   for (const [index, value] of round.entries.entries()) {
     const fixed: boolean = Boolean(round.sudoku.clues[index]);
-    const cell: HTMLButtonElement = button(value ? String(value) : "", `sudoku-cell${fixed ? " fixed" : ""}${selected === index ? " selected" : ""}`, (): void => { interacted = true; selected = index; render(); document.querySelector<HTMLButtonElement>(`[data-cell="${index}"]`)?.focus(); });
+    const cell: HTMLButtonElement = button(value ? String(value) : "", `sudoku-cell${fixed ? " fixed" : ""}${selected === index ? " selected" : ""}`, (): void => { selected = index; render(); document.querySelector<HTMLButtonElement>(`[data-cell="${index}"]`)?.focus(); });
     cell.dataset.cell = String(index);
     cell.disabled = fixed;
     cell.setAttribute("aria-label", `Row ${Math.floor(index / 4) + 1}, column ${index % 4 + 1}, ${value || "empty"}${fixed ? ", given" : ""}`);
@@ -358,15 +359,12 @@ function render(): void {
 
 nativeWindow.interlude = { update(value: unknown): void {
   const next: WorkContext = validateContext(value);
-  const newWork: boolean = context.turn !== next.turn || context.session !== next.session;
   context = next;
-  if (newWork) {
+  if (!round) {
     openRound();
   } else if (round) {
     const estimate: HTMLElement | null = document.querySelector(".estimate");
     if (estimate) estimate.textContent = estimateText();
-    // Keep an in-progress puzzle intact when Codex revises its estimate.
-    if (!round.solved && !interacted && next.seconds !== null && gameForEstimate(next.seconds) !== round.kind) openRound();
   }
 } };
 

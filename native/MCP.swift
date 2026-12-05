@@ -64,7 +64,8 @@ func estimateTool() -> JSONValue {
 func handleMCP(_ request: MCPRequest) throws -> JSONValue {
     switch request.method {
     case "initialize":
-        return .object(["protocolVersion": .string(request.params?.fields?["protocolVersion"]?.string ?? "2025-03-26"), "capabilities": .object(["tools": .object([:])]), "serverInfo": .object(["name": .string("interlude"), "version": .string("1.1.0")])])
+        guard let version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { throw AntiBrainRotError.missingResource("version information") }
+        return .object(["protocolVersion": .string(request.params?.fields?["protocolVersion"]?.string ?? "2025-03-26"), "capabilities": .object(["tools": .object([:])]), "serverInfo": .object(["name": .string("interlude"), "version": .string(version)])])
     case "ping": return .object([:])
     case "tools/list": return .object(["tools": .array([estimateTool()])])
     case "tools/call":

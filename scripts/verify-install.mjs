@@ -23,15 +23,16 @@ try {
   await request("initialize", { clientInfo: { name: "interlude-install-check", version: "1.0.0" }, capabilities: { experimentalApi: true } });
   child.stdin.write('{"method":"initialized"}\n');
   const result = await request("hooks/list", { cwds: [fileURLToPath(new URL("../", import.meta.url)), "/tmp"] });
+  assert.equal(result.data.length, 2, "Expected hook results for both workspaces");
   for (const location of result.data) {
     assert.deepEqual(location.errors, [], `Hook configuration errors in ${location.cwd}`);
     const hooks = location.hooks.filter(hook => hook.pluginId === "interlude@interlude-local");
-    assert.equal(hooks.length, 6, `Expected six Anti Brain Rot hooks in ${location.cwd}`);
+    assert.equal(hooks.length, 7, `Expected seven Anti Brain Rot hooks in ${location.cwd}`);
     for (const hook of hooks) {
       assert.equal(hook.enabled, true, `${hook.eventName} is disabled`);
       assert.equal(hook.trustStatus, "trusted", `${hook.eventName} requires review in Codex's /hooks browser`);
     }
-    console.log(`Fresh Codex runtime: all six Anti Brain Rot hooks enabled and trusted in ${location.cwd}.`);
+    console.log(`Fresh Codex runtime: all seven Anti Brain Rot hooks enabled and trusted in ${location.cwd}.`);
   }
   console.log("Existing desktop chats must reload after installation; this check does not inspect their in-memory configuration.");
 } finally { clearTimeout(timeout); child.stdin.end(); child.kill(); lines.close(); }

@@ -27,7 +27,7 @@ test("installed MCP server negotiates, exposes timing and rejects invalid estima
 });
 
 test("native hook bridge sends start, attention, completion and interruption without changing task decisions", () => {
-  for (const event of ["UserPromptSubmit","PermissionRequest","PreToolUse","Stop","Interrupt","SessionEnd"]) {
+  for (const event of ["UserPromptSubmit","PermissionRequest","PreModelRequest","PreToolUse","PreModelRequest","Stop","Interrupt","SessionEnd"]) {
     const payload = {session_id:"interlude-check",turn_id:"native-check",hook_event_name:event};
     const result = spawnSync(binary,["--hook"],{input:JSON.stringify(payload),encoding:"utf8",timeout:5000});
     assert.equal(result.status,0,result.stderr);

@@ -32,7 +32,7 @@ execFileSync("/usr/bin/ditto", ["-x", "-k", join(root, "dist/Anti-Brain-Rot.zip"
 execFileSync("codesign", ["--verify", "--deep", "--strict", destination], { stdio: "inherit" });
 const command = `"${binary}" --hook`;
 const hooks = {};
-for (const event of ["UserPromptSubmit", "Stop", "Interrupt", "SessionEnd", "PermissionRequest"]) hooks[event] = [{ hooks: [{ type: "command", command, timeout: event === "Interrupt" || event === "SessionEnd" ? 3 : 5 }] }];
+for (const event of ["UserPromptSubmit", "Stop", "Interrupt", "SessionEnd", "PermissionRequest", "PreModelRequest"]) hooks[event] = [{ hooks: [{ type: "command", command, timeout: event === "Interrupt" || event === "SessionEnd" || event === "PreModelRequest" ? 3 : 5 }] }];
 hooks.PreToolUse = [{ matcher: ".*(request_user_input|cua_repl|computer_use|browser).*", hooks: [{ type: "command", command, timeout: 3 }] }];
 await mkdir(join(root, "plugin/hooks"), { recursive: true });
 await writeFile(join(root, "plugin/hooks/hooks.json"), JSON.stringify({ description: "Shows a local brain game while Codex works; returns focus on completion, interruption, questions, approvals, or computer use. Never approves or blocks Codex work.", hooks }, null, 2));

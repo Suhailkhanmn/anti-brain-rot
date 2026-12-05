@@ -1,6 +1,6 @@
 {
   "name": "anti-brain-rot",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "install:plugin": "node scripts/install.mjs",
     "test:installed": "node --test tests/native.test.mjs",
     "verify:installed": "node scripts/verify-install.mjs",
-    "test:lifecycle": "node scripts/test-lifecycle.mjs"
+    "test:lifecycle": "node scripts/test-lifecycle.mjs",
+    "test:codex": "node tests/codex-flow.mjs"
   },
   "devDependencies": {
     "esbuild": "0.27.0",

@@ -5,6 +5,20 @@ enum WorkPhase: String, Codable {
     case waiting
 }
 
+enum PlayPresentation: String {
+    case idle
+    case playing
+    case attention
+    case dismissed
+}
+
+enum PresentationChange: Equatable {
+    case open
+    case refresh
+    case hide
+    case none
+}
+
 struct WorkContext: Codable, Equatable {
     let session: String
     let turn: String
@@ -25,14 +39,25 @@ struct WorkContext: Codable, Equatable {
 /** Keeps overlapping Codex turns independent so one completion cannot close another task's game. */
 struct WorkLedger {
     private(set) var tasks: [WorkContext] = []
+    private(set) var presentation: PlayPresentation = .idle
 
-    var current: WorkContext? { tasks.last(where: { $0.state == .working }) }
+    var current: WorkContext? {
+        let active: [WorkContext] = tasks.filter({ $0.state == .working })
+        guard var context: WorkContext = active.last else { return nil }
+        context.seconds = active.compactMap({ $0.seconds }).max()
+        return context
+    }
+    private var needsAttention: Bool { tasks.contains(where: { $0.state == .waiting }) }
 
-    mutating func start(_ session: String, _ turn: String) -> Bool {
-        if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return false }
+    mutating func start(_ session: String, _ turn: String) -> PresentationChange {
+        if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return .none }
         tasks.removeAll(where: { $0.session == session })
         tasks.append(WorkContext(session: session, turn: turn, seconds: nil, state: .working))
-        return true
+        if presentation == .idle || (presentation == .attention && !needsAttention) {
+            presentation = .playing
+            return .open
+        }
+        return .refresh
     }
 
     mutating func estimate(_ session: String, _ turn: String, _ seconds: Int) {
@@ -40,17 +65,51 @@ struct WorkLedger {
         tasks[index].seconds = seconds
     }
 
-    mutating func wait(_ session: String, _ turn: String) -> Bool {
-        guard let index: Int = tasks.firstIndex(where: { $0.session == session && $0.turn == turn }) else { return false }
+    mutating func wait(_ session: String, _ turn: String) -> PresentationChange {
+        guard let index: Int = tasks.firstIndex(where: { $0.session == session && $0.turn == turn }) else { return .none }
         tasks[index].state = .waiting
-        return true
+        guard presentation == .playing else { return .none }
+        presentation = .attention
+        return .hide
     }
 
-    mutating func finish(_ session: String, _ turn: String) -> Bool {
+    /** A new model request means the tool or approval boundary has ended and this turn is working again. */
+    mutating func resume(_ session: String, _ turn: String) -> PresentationChange {
+        guard let index: Int = tasks.firstIndex(where: { $0.session == session && $0.turn == turn }), tasks[index].state == .waiting else { return .none }
+        tasks[index].state = .working
+        if presentation == .attention && !needsAttention {
+            presentation = .playing
+            return .open
+        }
+        return .refresh
+    }
+
+    mutating func finish(_ session: String, _ turn: String) -> PresentationChange {
         let previousCount: Int = tasks.count
         tasks.removeAll(where: { $0.session == session && ($0.turn == turn || turn == "session-end") })
-        return tasks.count != previousCount
+        guard tasks.count != previousCount else { return .none }
+        if tasks.isEmpty {
+            let change: PresentationChange = presentation == .playing ? .hide : .none
+            presentation = .idle
+            return change
+        }
+        if presentation == .attention && !needsAttention {
+            presentation = .playing
+            return .open
+        }
+        return .refresh
     }
 
-    mutating func clear() { tasks.removeAll() }
+    mutating func dismiss() { presentation = tasks.isEmpty ? .idle : .dismissed }
+
+    mutating func present() -> PresentationChange {
+        guard current != nil, !needsAttention else { return .none }
+        presentation = .playing
+        return .open
+    }
+
+    mutating func clear() {
+        tasks.removeAll()
+        presentation = .idle
+    }
 }
