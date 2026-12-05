@@ -1,12 +1,33 @@
-export type GameKind = "sequence" | "memory" | "lights" | "sudoku";
+export type GameKind = "sequence" | "memory" | "lights" | "sudoku" | "math" | "pairs" | "thought";
 export type SequencePuzzle = { values: number[]; answer: number; explanation: string; choices: number[] };
 export type SudokuPuzzle = { solution: number[]; clues: number[] };
+export type MathPuzzle = { expression: string; answer: number; choices: number[]; explanation: string };
+export type PairPuzzle = { values: number[]; target: number };
+export const gameKinds: readonly GameKind[] = ["sequence", "math", "pairs", "memory", "lights", "sudoku", "thought"];
 
-export function gameForEstimate(seconds: number | null): GameKind {
-  if (seconds === null || seconds < 25) return "sequence";
-  if (seconds < 60) return "memory";
-  if (seconds < 120) return "lights";
-  return "sudoku";
+export function gameForEstimate(seconds: number | null, previous: GameKind | null): GameKind {
+  const options: GameKind[] = seconds === null || seconds < 25 ? ["sequence", "math", "thought"] : seconds < 60 ? ["memory", "math", "pairs", "thought"] : seconds < 120 ? ["lights", "pairs", "thought"] : ["sudoku", "lights", "pairs", "thought"];
+  return shuffled(options.filter((kind: GameKind): boolean => kind !== previous))[0]!;
+}
+
+export function makeMath(seconds: number | null): MathPuzzle {
+  const large: boolean = seconds !== null && seconds >= 60;
+  const first: number = 3 + Math.floor(Math.random() * (large ? 17 : 9));
+  const second: number = 2 + Math.floor(Math.random() * 8);
+  const extra: number = 1 + Math.floor(Math.random() * 9);
+  const operation: number = Math.floor(Math.random() * 3);
+  const expression: string = operation === 0 ? `${first} + ${second} + ${extra}` : operation === 1 ? `${first} × ${second}` : `${first} × ${second} − ${extra}`;
+  const answer: number = operation === 0 ? first + second + extra : operation === 1 ? first * second : first * second - extra;
+  const explanation: string = operation === 0 ? `${first} + ${second} = ${first + second}; add ${extra} to get ${answer}.` : operation === 1 ? `${first} groups of ${second} make ${answer}.` : `${first} × ${second} = ${first * second}; subtract ${extra} to get ${answer}.`;
+  const choices: number[] = shuffled([answer, ...shuffled([-4, -2, -1, 1, 2, 4]).slice(0, 3).map((offset: number): number => answer + offset)]);
+  return { expression, answer, choices, explanation };
+}
+
+export function makePairs(): PairPuzzle {
+  const values: number[] = shuffled(Array.from({ length: 28 }, (_, index: number): number => index + 2)).slice(0, 6);
+  const sums: number[] = values.flatMap((first: number, index: number): number[] => values.slice(index + 1).map((second: number): number => first + second));
+  const unique: number[] = sums.filter((sum: number): boolean => sums.filter((other: number): boolean => other === sum).length === 1);
+  return { values, target: shuffled(unique)[0]! };
 }
 
 export function shuffled<T>(values: readonly T[]): T[] {

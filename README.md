@@ -2,8 +2,10 @@
 
 A little play while Codex works. Minimal brain games open during work, then show a ready prompt so you can choose when to switch back.
 
-- Number patterns, matching pairs, lights out, and mini Sudoku.
-- Difficulty follows Codex’s approximate work duration.
+- Seven ways to play: number patterns, quick maths, number pairs, memory, lights out, mini Sudoku, and 24 original strange thought questions.
+- A daily streak and personal best, saved locally. Finish a puzzle or explicitly complete a reflection to count a day; repeats on the same day do not inflate it.
+- A minimal main view with a Games picker, compact streak indicator, and Settings for themes, quiet colours, and full screen.
+- Automatic game selection follows Codex’s approximate work duration, avoids immediate repeats, and preserves the round you are solving. You can also choose a game yourself.
 - Unfinished puzzles stay on your Mac.
 - Puzzles stay local. A separate Subway Surfers video starts unmuted at 100% player volume, plays at 2× speed, and loops through YouTube’s privacy-enhanced player. It requires an internet connection.
 - A true macOS full-screen view, split equally between puzzle and video; your full-screen choice is remembered.
@@ -14,6 +16,8 @@ A little play while Codex works. Minimal brain games open during work, then show
 Theme palettes come from [Microsoft VS Code 1.149.0](https://github.com/microsoft/vscode/tree/1.149.0/extensions), including registered defaults for omitted colors. Text and puzzle-control contrast is adapted for readability. Microsoft’s MIT notice is included in `LICENSES/microsoft-vscode.txt` and the app bundle.
 
 The video is [portrait Subway Surfers gameplay by Orbital — No Copyright Gameplay](https://www.youtube.com/watch?v=AwQSObT2VCo), embedded from the creator’s channel, beginning 30 seconds into the run at 2× speed. Its player has a separate temporary browser store and no access to puzzle storage or the game’s native bridge. YouTube may show its own controls or advertising.
+
+The quick arithmetic and number puzzles take inspiration from [Matiks](https://apps.apple.com/us/app/matiks-brain-games-puzzles/id6738620563). Thought questions are original open-ended prompts with a possible perspective, without automated grading or claims of cognitive improvement.
 
 ## Install
 

@@ -28,5 +28,7 @@ execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "in
 await mkdir(join(root, "dist"), { recursive: true });
 execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, join(root, "dist/Anti-Brain-Rot.zip")], { stdio: "inherit" });
 await build({ entryPoints: [join(root, "src/games.ts")], outfile: join(root, "dist/games.mjs"), bundle: true, platform: "node", format: "esm" });
+await build({ entryPoints: [join(root, "src/streaks.ts")], outfile: join(root, "dist/streaks.mjs"), bundle: true, platform: "node", format: "esm" });
+await build({ entryPoints: [join(root, "src/thoughts.ts")], outfile: join(root, "dist/thoughts.mjs"), bundle: true, platform: "node", format: "esm" });
 await rm(staging, { recursive: true });
 console.log(`Built Anti Brain Rot ${version}.`);

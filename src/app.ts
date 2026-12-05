@@ -1,12 +1,15 @@
-import { gameForEstimate, makeLights, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights, type GameKind, type SequencePuzzle, type SudokuPuzzle } from "./games";
+import { gameForEstimate, gameKinds, makeLights, makeMath, makePairs, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights, type GameKind, type MathPuzzle, type PairPuzzle, type SequencePuzzle, type SudokuPuzzle } from "./games";
 import { themes, parseThemeSelection, type ThemeSelection } from "./themes";
+import { makeThought, type ThoughtQuestion } from "./thoughts";
+import { localDay, parseStreak, recentDays, recordDay, streakSummary, type StreakLedger, type StreakSummary } from "./streaks";
 
 type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "ready-visible"; detail?: string; session?: string; turn?: string };
 type WorkContext = { session: string; turn: string; seconds: number | null; state: "working" | "waiting" | "finished" };
 type CompletionNotice = { session: string; turn: string };
 type GameUpdate = { context: WorkContext; notice: CompletionNotice | null; pendingCount: number };
 type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void } };
-type RoundState = { kind: GameKind; sequence: SequencePuzzle | null; memory: number[]; matched: number[]; lights: boolean[]; sudoku: SudokuPuzzle | null; entries: number[]; solved: boolean };
+type RoundState = { kind: GameKind; sequence: SequencePuzzle | null; memory: number[]; matched: number[]; lights: boolean[]; sudoku: SudokuPuzzle | null; entries: number[]; solved: boolean; math: MathPuzzle | null; pairs: PairPuzzle | null; thought: ThoughtQuestion | null; thoughtRevealed: boolean };
+type GameMode = "auto" | GameKind;
 type ColorMode = "playful" | "quiet";
 const nativeWindow: NativeWindow = window as NativeWindow;
 const root: HTMLElement = document.querySelector<HTMLElement>("#app")!;
@@ -24,15 +27,46 @@ let dismissedReady: string | null = null;
 let announcedReady: string | null = null;
 let selectedTheme: ThemeSelection = "system";
 let fullscreenActive: boolean = false;
+let gameMode: GameMode = "auto";
+let streak: StreakLedger | null = null;
+let streakError: string | null = null;
+let pendingDays: string[] = [];
+const gameNames: Record<GameKind, string> = { sequence: "Number patterns", math: "Quick maths", pairs: "Number pairs", memory: "Memory", lights: "Lights out", sudoku: "Mini Sudoku", thought: "Strange questions" };
+
+function restoreStreak(): void {
+  try { streak = parseStreak(localStorage.getItem("interlude.streak")); streakError = null; }
+  catch (error: unknown) { streak = null; streakError = "Your streak couldn’t be read on this Mac."; native({ action: "error", detail: error instanceof Error ? error.message : streakError }); }
+}
+
+function saveStreak(day: string): void {
+  if (streak === null) return;
+  pendingDays = [...new Set([...pendingDays, day])].sort();
+  try {
+    const next: StreakLedger = pendingDays.reduce((ledger: StreakLedger, completedDay: string): StreakLedger => recordDay(ledger, completedDay), streak);
+    localStorage.setItem("interlude.streak", JSON.stringify(next));
+    streak = next;
+    pendingDays = [];
+    streakError = null;
+  } catch (error: unknown) { streakError = "Your streak couldn’t be saved. Retry in Streaks."; native({ action: "error", detail: error instanceof Error ? error.message : streakError }); }
+}
+
+function streakLabel(): string {
+  if (streak === null || streakError !== null) return "Streak unavailable";
+  const summary: StreakSummary = streakSummary(streak, localDay(new Date()));
+  return summary.current === 0 ? "Start a streak" : `${summary.current} day${summary.current === 1 ? "" : "s"}`;
+}
+
+function syncStreak(): void {
+  const control: HTMLButtonElement | null = root.querySelector<HTMLButtonElement>(".streak-button");
+  if (control) { control.textContent = streakLabel(); control.setAttribute("aria-label", `${streakLabel()}. View your daily streak.`); }
+}
 
 function syncFullscreen(): void {
-  const control: HTMLButtonElement | null = root.querySelector<HTMLButtonElement>(".fullscreen-toggle");
+  const control: HTMLButtonElement | null = document.querySelector<HTMLButtonElement>(".fullscreen-toggle");
   if (control) {
     control.textContent = fullscreenActive ? "Exit full screen" : "Full screen";
     control.setAttribute("aria-pressed", String(fullscreenActive));
   }
-  const hint: HTMLElement | null = root.querySelector<HTMLElement>(".escape-key");
-  if (hint) hint.hidden = fullscreenActive;
 }
 
 function native(message: NativeMessage): void {
@@ -127,15 +161,15 @@ function toggleColorMode(): void {
     lastStorageError = "Color preference couldn’t be saved on this Mac.";
     native({ action: "error", detail: error instanceof Error ? error.message : "Color preference could not be saved" });
   }
-  render();
+  document.querySelector(".tone-toggle")?.setAttribute("aria-pressed", String(colorMode === "quiet"));
 }
 
 function focusedControl(): string | null {
   const active: Element | null = document.activeElement;
   if (!(active instanceof HTMLButtonElement)) return null;
-  for (const attribute of ["data-card", "data-light", "data-cell", "data-key", "data-choice"]) {
+  for (const attribute of ["data-card", "data-light", "data-cell", "data-key", "data-choice", "data-pair"]) {
     const value: string | null = active.getAttribute(attribute);
-    if (value !== null && /^\d+$/.test(value)) return `[${attribute}="${value}"]`;
+    if (value !== null && /^-?\d+$/.test(value)) return `[${attribute}="${value}"]`;
   }
   for (const name of ["back", "skip", "tone-toggle", "next"]) if (active.classList.contains(name)) return `.${name}`;
   return null;
@@ -173,7 +207,10 @@ function readSavedRound(kind: GameKind): RoundState | null {
   if (saved.kind === "memory" && (saved.memory.length !== 12 || saved.matched.some((index: number): boolean => !Number.isInteger(index) || index < 0 || index >= 12))) throw new Error("Saved memory grid is invalid.");
   if (saved.kind === "lights" && (saved.lights.length !== 9 || saved.lights.some((value: boolean): boolean => typeof value !== "boolean"))) throw new Error("Saved lights grid is invalid.");
   if (saved.kind === "sudoku" && (!saved.sudoku || saved.sudoku.clues.length !== 16 || saved.sudoku.solution.length !== 16 || saved.entries.length !== 16 || saved.entries.some((entry: number): boolean => !Number.isInteger(entry) || entry < 0 || entry > 4))) throw new Error("Saved sudoku is invalid.");
-  return saved as RoundState;
+  if (saved.kind === "math" && (!saved.math || typeof saved.math.expression !== "string" || typeof saved.math.explanation !== "string" || !Number.isInteger(saved.math.answer) || !Array.isArray(saved.math.choices) || saved.math.choices.length !== 4 || new Set(saved.math.choices).size !== 4 || !saved.math.choices.every(Number.isInteger) || !saved.math.choices.includes(saved.math.answer))) throw new Error("Saved maths puzzle is invalid.");
+  if (saved.kind === "pairs" && (!saved.pairs || !Array.isArray(saved.pairs.values) || saved.pairs.values.length !== 6 || !saved.pairs.values.every(Number.isInteger) || !Number.isInteger(saved.pairs.target) || saved.entries.length > 2 || saved.entries.some((entry: number): boolean => !Number.isInteger(entry) || entry < 0 || entry > 5))) throw new Error("Saved number pairs are invalid.");
+  if (saved.kind === "thought" && (!saved.thought || typeof saved.thought.id !== "string" || typeof saved.thought.question !== "string" || typeof saved.thought.angle !== "string" || typeof saved.thoughtRevealed !== "boolean")) throw new Error("Saved thought question is invalid.");
+  return { ...saved, math: saved.math ?? null, pairs: saved.pairs ?? null, thought: saved.thought ?? null, thoughtRevealed: saved.thoughtRevealed ?? false } as RoundState;
 }
 
 function nextRound(): void {
@@ -181,9 +218,10 @@ function nextRound(): void {
   if (mismatchTimer) clearTimeout(mismatchTimer);
   revealed = [];
   selected = null;
-  const kind: GameKind = gameForEstimate(context.seconds);
+  const previousThought: string | null = round?.thought?.id ?? null;
+  const kind: GameKind = gameMode === "auto" ? gameForEstimate(context.seconds, round?.kind ?? null) : gameMode;
   const sudoku: SudokuPuzzle | null = kind === "sudoku" ? makeSudoku() : null;
-  round = { kind, sequence: kind === "sequence" ? makeSequence() : null, memory: kind === "memory" ? memoryDeck() : [], matched: [], lights: kind === "lights" ? makeLights() : [], sudoku, entries: sudoku ? [...sudoku.clues] : [], solved: false };
+  round = { kind, sequence: kind === "sequence" ? makeSequence() : null, memory: kind === "memory" ? memoryDeck() : [], matched: [], lights: kind === "lights" ? makeLights() : [], sudoku, entries: sudoku ? [...sudoku.clues] : [], solved: false, math: kind === "math" ? makeMath(context.seconds) : null, pairs: kind === "pairs" ? makePairs() : null, thought: kind === "thought" ? makeThought(previousThought) : null, thoughtRevealed: false };
   save();
   render();
 }
@@ -195,8 +233,11 @@ function openRound(): void {
   selected = null;
   try {
     const activeKind: string | null = localStorage.getItem("interlude.activeKind");
-    if (activeKind !== null && !["sequence", "memory", "lights", "sudoku"].includes(activeKind)) throw new Error("The saved puzzle selection is invalid.");
-    round = readSavedRound((activeKind as GameKind | null) ?? gameForEstimate(context.seconds));
+    if (activeKind !== null && !gameKinds.includes(activeKind as GameKind)) throw new Error("The saved puzzle selection is invalid.");
+    const storedMode: string | null = localStorage.getItem("interlude.gameMode");
+    if (storedMode !== null && storedMode !== "auto" && !gameKinds.includes(storedMode as GameKind)) throw new Error("The saved game preference is invalid.");
+    gameMode = storedMode === null ? "auto" : storedMode as GameMode;
+    round = readSavedRound((activeKind as GameKind | null) ?? gameForEstimate(context.seconds, null));
   }
   catch (error: unknown) {
     round = null;
@@ -209,8 +250,9 @@ function openRound(): void {
 }
 
 function complete(): void {
-  if (!round) return;
+  if (!round || round.solved) return;
   round.solved = true;
+  saveStreak(localDay(new Date()));
   save();
   render();
   document.querySelector<HTMLButtonElement>(".next")?.focus();
@@ -223,15 +265,9 @@ function feedback(message: string): void {
 
 function estimateText(): string {
   if (context.state === "finished") return "";
-  if (context.seconds === null) return "A quick warm-up";
-  if (context.seconds < 120) return `About ${Math.max(10, Math.round(context.seconds / 10) * 10)} sec · estimated`;
-  return `About ${Math.max(1, Math.round(context.seconds / 60))} min · estimated`;
-}
-
-function savedMessage(): string {
-  if (lastStorageError) return lastStorageError;
-  if (completionNotice !== null && dismissedReady !== `${completionNotice.session}:${completionNotice.turn}`) return "Progress saved. Results are ready to review.";
-  return context.state === "finished" ? "Progress saved. Switch back when you’re ready." : "Progress saved. We’ll let you know when Codex is ready.";
+  if (context.seconds === null) return "";
+  if (context.seconds < 120) return `~${Math.max(10, Math.round(context.seconds / 10) * 10)} sec`;
+  return `~${Math.max(1, Math.round(context.seconds / 60))} min`;
 }
 
 function syncWorkState(): void {
@@ -242,8 +278,6 @@ function syncWorkState(): void {
   document.querySelector(".work-status")?.classList.toggle("finished", finished);
   const estimate: HTMLElement | null = document.querySelector(".estimate");
   if (estimate) estimate.textContent = estimateText();
-  const saved: HTMLElement | null = document.querySelector(".return-copy");
-  if (saved) saved.textContent = savedMessage();
   const prompt: HTMLElement | null = document.querySelector(".ready-prompt");
   if (!prompt) return;
   const title: HTMLElement | null = prompt.querySelector(".ready-title");
@@ -431,22 +465,151 @@ function renderSudoku(board: HTMLElement): void {
   feedback(selected === null ? "Choose an empty square, then a number." : `${remaining} squares left · keys 1–4 also work`);
 }
 
+function renderMath(board: HTMLElement): void {
+  const puzzle: MathPuzzle | null | undefined = round?.math;
+  if (!puzzle) throw new Error("The maths puzzle is missing.");
+  board.append(element("div", "math-expression", puzzle.expression));
+  const choices: HTMLElement = element("div", "choices", "");
+  for (const value of puzzle.choices) {
+    const choice: HTMLButtonElement = button(String(value), "choice", (): void => {
+      if (value === puzzle.answer) complete();
+      else { choice.classList.add("incorrect"); choice.disabled = true; feedback("Not quite. Have another look."); choices.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }
+    });
+    choice.dataset.choice = String(value);
+    choices.append(choice);
+  }
+  board.append(choices);
+}
+
+function renderPairs(board: HTMLElement): void {
+  if (!round?.pairs) throw new Error("The number-pair puzzle is missing.");
+  const grid: HTMLElement = element("div", "number-pairs", "");
+  for (const [index, value] of round.pairs.values.entries()) {
+    const control: HTMLButtonElement = button(String(value), `pair-number${round.entries.includes(index) ? " selected" : ""}`, (): void => {
+      if (!round?.pairs) return;
+      if (round.entries.includes(index)) round.entries = round.entries.filter((entry: number): boolean => entry !== index);
+      else { if (round.entries.length === 2) round.entries = []; round.entries.push(index); }
+      const sum: number = round.entries.reduce((total: number, entry: number): number => total + round!.pairs!.values[entry]!, 0);
+      if (round.entries.length === 2 && sum === round.pairs.target) { complete(); return; }
+      save(); render();
+    });
+    control.dataset.pair = String(index);
+    control.setAttribute("aria-pressed", String(round.entries.includes(index)));
+    grid.append(control);
+  }
+  board.append(grid);
+  const sum: number = round.entries.reduce((total: number, entry: number): number => total + round!.pairs!.values[entry]!, 0);
+  feedback(round.entries.length === 2 ? `Those make ${sum}. Try another pair.` : round.entries.length === 1 ? `${sum} + ? = ${round.pairs.target}` : "Choose any two numbers.");
+}
+
+function renderThought(board: HTMLElement): void {
+  if (!round?.thought) throw new Error("The thought question is missing.");
+  board.append(element("p", "thought-question", round.thought.question));
+  if (round.thoughtRevealed) {
+    const angle: HTMLElement = element("div", "thought-angle", "");
+    angle.append(element("p", "eyebrow", "One angle"), element("p", "", round.thought.angle));
+    board.append(angle);
+    board.append(button(round.solved ? "Another question" : "Thought it through", "next", round.solved ? nextRound : complete));
+  } else board.append(button("Show a different angle", "thought-reveal", (): void => { if (!round) return; round.thoughtRevealed = true; save(); render(); }));
+}
+
+function openSheet(title: string): HTMLDialogElement {
+  document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
+  const opener: Element | null = document.activeElement;
+  const sheet: HTMLDialogElement = element("dialog", "sheet", "");
+  const header: HTMLElement = element("div", "sheet-header", "");
+  const heading: HTMLElement = element("h2", "sheet-title", title);
+  heading.id = "sheet-title";
+  const close: HTMLButtonElement = button("×", "sheet-close", (): void => sheet.close());
+  close.setAttribute("aria-label", `Close ${title.toLowerCase()}`);
+  header.append(heading, close);
+  sheet.append(header);
+  sheet.setAttribute("aria-labelledby", heading.id);
+  sheet.addEventListener("close", (): void => { sheet.remove(); if (opener instanceof HTMLElement && opener.isConnected) opener.focus(); });
+  sheet.addEventListener("click", (event: MouseEvent): void => { if (event.target === sheet) { const box: DOMRect = sheet.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) sheet.close(); } });
+  document.body.append(sheet);
+  return sheet;
+}
+
+function showSettings(): void {
+  const sheet: HTMLDialogElement = openSheet("Settings");
+  const settings: HTMLElement = element("div", "settings-list", "");
+  settings.append(themePicker());
+  const tone: HTMLButtonElement = button("Quiet colours", "tone-toggle settings-row", toggleColorMode);
+  tone.setAttribute("aria-pressed", String(colorMode === "quiet"));
+  const full: HTMLButtonElement = button("Full screen", "fullscreen-toggle settings-row", (): void => native({ action: "fullscreen" }));
+  settings.append(tone, full);
+  sheet.append(settings);
+  sheet.showModal();
+  syncFullscreen();
+}
+
+function showStreak(): void {
+  const sheet: HTMLDialogElement = openSheet("Your streak");
+  if (streak === null || streakError !== null) {
+    sheet.append(element("p", "sheet-description", streakError ?? "Your streak is unavailable."));
+    sheet.append(button(pendingDays.length === 0 ? "Try again" : "Retry saving", "next", (): void => {
+      if (pendingDays.length > 0) saveStreak(pendingDays[0]!); else restoreStreak();
+      syncStreak(); sheet.close(); showStreak();
+    }));
+  } else {
+    const today: string = localDay(new Date());
+    const summary: StreakSummary = streakSummary(streak, today);
+    sheet.append(element("p", "streak-total", `${summary.current} day${summary.current === 1 ? "" : "s"}`));
+    sheet.append(element("p", "sheet-description", summary.completedToday ? "You showed up today." : "One puzzle. One day at a time."));
+    const week: HTMLElement = element("div", "streak-week", "");
+    for (const day of recentDays(today)) {
+      const done: boolean = streak.days.includes(day);
+      const cell: HTMLElement = element("div", `streak-day${done ? " done" : ""}${day === today ? " today" : ""}`, "");
+      const date: Date = new Date(`${day}T12:00:00Z`);
+      cell.append(element("span", "day-name", new Intl.DateTimeFormat(undefined, { weekday: "narrow", timeZone: "UTC" }).format(date)), element("span", "day-mark", done ? "✓" : "·"));
+      cell.setAttribute("aria-label", `${day}, ${done ? "completed" : "not completed"}`);
+      week.append(cell);
+    }
+    sheet.append(week, element("p", "streak-best", `Best: ${summary.best} day${summary.best === 1 ? "" : "s"}`), element("p", "sheet-description", "Finish a puzzle or reflect on a strange question to count today. Your streak stays on this Mac."));
+  }
+  sheet.showModal();
+}
+
+function chooseGame(mode: GameMode): void {
+  try { localStorage.setItem("interlude.gameMode", mode); gameMode = mode; }
+  catch (error: unknown) { lastStorageError = "Your game preference couldn’t be saved."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); render(); return; }
+  if (mode === "auto") { nextRound(); return; }
+  try {
+    const saved: RoundState | null = readSavedRound(mode);
+    if (saved !== null && !saved.solved) {
+      generation += 1; if (mismatchTimer) clearTimeout(mismatchTimer); revealed = []; selected = null; round = saved; save(); render();
+    } else nextRound();
+  } catch (error: unknown) { lastStorageError = "That saved puzzle couldn’t be opened. Choose Next to start a fresh one."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); render(); }
+}
+
+function showGames(): void {
+  const sheet: HTMLDialogElement = openSheet("Play something");
+  const choices: HTMLElement = element("div", "game-list", "");
+  for (const mode of ["auto", ...gameKinds] as const) {
+    const control: HTMLButtonElement = button(mode === "auto" ? "Surprise me" : gameNames[mode], "game-option", (): void => { sheet.close(); chooseGame(mode); });
+    control.setAttribute("aria-pressed", String(gameMode === mode));
+    choices.append(control);
+  }
+  sheet.append(choices);
+  sheet.showModal();
+}
+
 function render(): void {
   if (!round) return;
   const focus: string | null = focusedControl();
   root.replaceChildren();
   const header: HTMLElement = element("header", "header", "");
-  const brand: HTMLElement = element("div", "brand", "");
-  const mark: HTMLElement = element("span", "mark", "");
-  for (let index: number = 0; index < 3; index += 1) mark.append(element("span", "", ""));
-  mark.setAttribute("aria-hidden", "true");
-  brand.append(mark, element("span", "", "Anti Brain Rot"));
-  const back: HTMLButtonElement = button("Back to Codex", "back", (): void => native({ action: "dismiss" }));
-  const escape: HTMLElement = element("kbd", "escape-key", "esc");
-  escape.setAttribute("aria-hidden", "true");
-  back.append(escape);
+  const brand: HTMLElement = element("div", "brand", "Anti Brain Rot");
   const actions: HTMLElement = element("div", "header-actions", "");
-  actions.append(button("Full screen", "fullscreen-toggle", (): void => native({ action: "fullscreen" })), back);
+  const streakButton: HTMLButtonElement = button(streakLabel(), "streak-button", showStreak);
+  const settings: HTMLButtonElement = button("", "settings-button", showSettings);
+  settings.setAttribute("aria-label", "Settings");
+  settings.title = "Settings";
+  settings.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="9" cy="18" r="2" fill="var(--bg)"/></svg>';
+  const back: HTMLButtonElement = button("Codex ↗", "back", (): void => native({ action: "dismiss" }));
+  back.setAttribute("aria-label", "Back to Codex");
+  actions.append(streakButton, settings, back);
   header.append(brand, actions);
   root.append(header);
   const strip: HTMLElement = element("div", "work-strip", "");
@@ -457,11 +620,11 @@ function render(): void {
   strip.append(status, element("p", "estimate", estimateText()));
   root.append(strip);
   const main: HTMLElement = element("main", "main", "");
-  const titles: Record<GameKind, string> = { sequence: "Find the next number.", memory: "Find the pairs.", lights: "Turn every light off.", sudoku: "Fill the little grid." };
-  const descriptions: Record<GameKind, string> = { sequence: "Spot the pattern. Choose one answer.", memory: "Flip two tiles. Match the shapes.", lights: "A tap flips its tile and the four beside it.", sudoku: "Use 1–4 once in each row, column, and box." };
+  const titles: Record<GameKind, string> = { sequence: "Find the next number.", memory: "Find the pairs.", lights: "Turn every light off.", sudoku: "Fill the little grid.", math: "A little mental maths.", pairs: `Make ${round.pairs?.target ?? "the target"}.`, thought: "A strange question." };
+  const descriptions: Record<GameKind, string> = { sequence: "Spot the pattern.", memory: "Flip two tiles. Match the shapes.", lights: "A tap flips its tile and the four beside it.", sudoku: "Use 1–4 in each row, column, and box.", math: "Think it through. Choose an answer.", pairs: "Two numbers. One target.", thought: "No single right answer. Go somewhere unexpected." };
   const intro: HTMLElement = element("div", "game-intro", "");
-  intro.append(element("h1", "title", round.solved ? "You’ve got it." : titles[round.kind]));
-  intro.append(element("p", "description", round.solved ? "One small puzzle, solved." : descriptions[round.kind]));
+  intro.append(element("span", "eyebrow game-kind", gameNames[round.kind]), element("h1", "title", round.solved ? round.kind === "thought" ? "Keep that thought." : "Nicely done." : titles[round.kind]));
+  intro.append(element("p", "description", round.solved ? streakError !== null ? "Complete. Your streak needs a retry." : streak !== null && streakSummary(streak, localDay(new Date())).current > 0 ? `${streakSummary(streak, localDay(new Date())).current} day streak. A little every day.` : "One small moment, well spent." : descriptions[round.kind]));
   main.append(intro);
   const board: HTMLElement = element("section", `board ${round.kind}-board`, "");
   board.setAttribute("aria-label", round.solved ? "Puzzle completed" : titles[round.kind]);
@@ -470,37 +633,32 @@ function render(): void {
   message.setAttribute("role", "status");
   main.append(board, message, readyPrompt());
   root.append(main);
-  if (round.solved) {
+  if (round.kind === "thought") {
+    renderThought(board);
+  } else if (round.solved) {
     board.classList.add("solved-board");
     const check: HTMLElement = element("div", "success-mark", "✓");
     check.setAttribute("aria-hidden", "true");
     board.append(check, button("Another puzzle", "next", nextRound));
     if (round.kind === "sequence" && round.sequence) feedback(round.sequence.explanation);
+    else if (round.kind === "math" && round.math) feedback(round.math.explanation);
     else feedback(context.state === "finished" ? "Switch back whenever you’re ready." : "Codex is still working. You can try another puzzle.");
   } else {
     if (round.kind === "sequence") renderSequence(board);
     if (round.kind === "memory") renderMemory(board);
     if (round.kind === "lights") renderLights(board);
     if (round.kind === "sudoku") renderSudoku(board);
+    if (round.kind === "math") renderMath(board);
+    if (round.kind === "pairs") renderPairs(board);
   }
   if (lastStorageError) feedback(lastStorageError);
   const footer: HTMLElement = element("footer", "footer", "");
-  const reassurance: HTMLElement = element("p", `return-note${lastStorageError ? " save-error" : ""}`, "");
-  reassurance.append(element("span", "saved-mark", lastStorageError ? "!" : "✓"), element("span", "return-copy", savedMessage()));
-  footer.append(reassurance);
-  const options: HTMLElement = element("div", "footer-options", "");
-  options.append(themePicker());
-  const tone: HTMLButtonElement = button("Quiet colors", "tone-toggle", toggleColorMode);
-  tone.setAttribute("aria-pressed", String(colorMode === "quiet"));
-  const toneIcon: HTMLElement = element("span", "tone-icon", "");
-  toneIcon.setAttribute("aria-hidden", "true");
-  tone.prepend(toneIcon);
-  options.append(tone);
-  if (!round.solved) options.append(button("New puzzle", "skip", nextRound));
-  footer.append(options);
+  const reassurance: HTMLElement = element("p", `return-note${lastStorageError || streakError ? " save-error" : ""}`, lastStorageError ?? streakError ?? "Saved");
+  footer.append(button("Games", "games-button", showGames), reassurance, button("Next →", "skip", nextRound));
   root.append(footer);
   syncWorkState();
   syncFullscreen();
+  syncStreak();
   restoreFocus(focus);
 }
 
@@ -518,11 +676,15 @@ nativeWindow.interlude = { update(value: unknown): void {
 
 document.addEventListener("keydown", (event: KeyboardEvent): void => {
   if (event.target instanceof HTMLSelectElement) return;
+  const sheet: HTMLDialogElement | null = document.querySelector<HTMLDialogElement>("dialog[open]");
+  if (sheet) { if (event.key === "Escape") { event.preventDefault(); sheet.close(); } return; }
   if (event.key === "Escape") { event.preventDefault(); native({ action: "escape" }); return; }
   if (round?.kind === "sudoku" && !round.solved && /^[1-4]$/.test(event.key)) { event.preventDefault(); enterSudoku(Number(event.key)); }
   if (round?.kind === "sudoku" && !round.solved && ["Backspace", "Delete", "0"].includes(event.key)) { event.preventDefault(); enterSudoku(0); }
 });
 window.addEventListener("error", (event: ErrorEvent): void => { native({ action: "error", detail: event.message }); root.replaceChildren(element("main", "fatal-error", "This puzzle couldn’t load. Return to Codex and reopen Anti Brain Rot."), button("Back to Codex", "back", (): void => native({ action: "dismiss" }))); });
+window.addEventListener("focus", syncStreak);
+restoreStreak();
 if (restoreTheme() === "ready") {
   restoreColorMode();
   native({ action: "ready" });
