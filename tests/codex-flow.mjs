@@ -32,7 +32,7 @@ try{
  const enabled=configured.data.flatMap(item=>item.hooks).filter(h=>h.pluginId==='interlude@interlude-local'&&h.trustStatus==='trusted'&&h.enabled);
  assert.equal(enabled.length,7);console.log(JSON.stringify({trustedHooks:enabled.length,ephemeralThread:threadId}));
  await request('turn/start',{threadId,input:[{type:'text',text:'Run the integration check.',text_elements:[]}],effort:'low'});
- await done;await new Promise(resolve=>setTimeout(resolve,500));
+ await done;await new Promise(resolve=>setTimeout(resolve,1000));
  assert.ok(probeCalled,'Codex did not execute the browser probe');
  assert.ok(hooks.every(h=>h.status==='completed'),'A lifecycle hook failed');
  assert.ok(hooks.some(h=>h.event==='preToolUse'),'The actual tool did not emit an attention hook');
@@ -45,6 +45,7 @@ try{
  assert.ok(hooks.some(h=>h.event==='stop'),'The completed task did not emit Stop');
  const finished=native.findIndex(x=>x.includes('action=finish presentation=ready active_tasks=0'));
  assert.ok(finished>=0,'The completed test did not retain its ready presentation');
+ assert.ok(native.some(x=>x.startsWith('event=ready_visible')&&x.includes(`session=${threadId}`)),'The web interface did not acknowledge displaying the ready prompt');
  assert.ok(!native.slice(finished).some(x=>x.startsWith('event=return')),'Completion switched focus without the user choosing to return');
  console.log('PASS: engine-emitted start, attention, resume and completion; completion kept the puzzle open with a ready prompt and did not request a focus switch.');
 }finally{clearTimeout(timeout);child.stdin.end();child.kill();log.kill();lines.close();logLines.close();}

@@ -1,14 +1,18 @@
 import { gameForEstimate, makeLights, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights, type GameKind, type SequencePuzzle, type SudokuPuzzle } from "./games";
 import { themes, parseThemeSelection, type ThemeSelection } from "./themes";
 
-type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape"; detail?: string };
+type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "ready-visible"; detail?: string; session?: string; turn?: string };
 type WorkContext = { session: string; turn: string; seconds: number | null; state: "working" | "waiting" | "finished" };
-type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (context: WorkContext) => void; setFullscreen: (active: boolean) => void } };
+type CompletionNotice = { session: string; turn: string };
+type GameUpdate = { context: WorkContext; notice: CompletionNotice | null; pendingCount: number };
+type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void } };
 type RoundState = { kind: GameKind; sequence: SequencePuzzle | null; memory: number[]; matched: number[]; lights: boolean[]; sudoku: SudokuPuzzle | null; entries: number[]; solved: boolean };
 type ColorMode = "playful" | "quiet";
 const nativeWindow: NativeWindow = window as NativeWindow;
 const root: HTMLElement = document.querySelector<HTMLElement>("#app")!;
 let context: WorkContext = { session: "", turn: "", seconds: null, state: "working" };
+let completionNotice: CompletionNotice | null = null;
+let pendingCount: number = 0;
 let round: RoundState | null = null;
 let revealed: number[] = [];
 let selected: number | null = null;
@@ -226,12 +230,13 @@ function estimateText(): string {
 
 function savedMessage(): string {
   if (lastStorageError) return lastStorageError;
+  if (completionNotice !== null && dismissedReady !== `${completionNotice.session}:${completionNotice.turn}`) return "Progress saved. Results are ready to review.";
   return context.state === "finished" ? "Progress saved. Switch back when you’re ready." : "Progress saved. We’ll let you know when Codex is ready.";
 }
 
 function syncWorkState(): void {
   const finished: boolean = context.state === "finished";
-  const readyKey: string = `${context.session}:${context.turn}`;
+  const readyKey: string | null = completionNotice === null ? null : `${completionNotice.session}:${completionNotice.turn}`;
   const label: HTMLElement | null = document.querySelector(".work-label");
   if (label) label.textContent = finished ? "Codex is ready" : "Codex is working";
   document.querySelector(".work-status")?.classList.toggle("finished", finished);
@@ -241,16 +246,21 @@ function syncWorkState(): void {
   if (saved) saved.textContent = savedMessage();
   const prompt: HTMLElement | null = document.querySelector(".ready-prompt");
   if (!prompt) return;
-  const show: boolean = finished && dismissedReady !== readyKey;
+  const title: HTMLElement | null = prompt.querySelector(".ready-title");
+  if (title) title.textContent = pendingCount > 1 ? `${pendingCount} tasks are ready` : finished ? "Codex is ready" : "A task is ready";
+  const show: boolean = readyKey !== null && dismissedReady !== readyKey;
   prompt.hidden = !show;
   if (show && announcedReady !== readyKey) {
     prompt.classList.add("arrived");
     announcedReady = readyKey;
+    if (completionNotice !== null) native({ action: "ready-visible", session: completionNotice.session, turn: completionNotice.turn });
   }
 }
 
 function keepPlaying(): void {
-  dismissedReady = `${context.session}:${context.turn}`;
+  if (completionNotice === null) return;
+  dismissedReady = `${completionNotice.session}:${completionNotice.turn}`;
+  native({ action: "acknowledge-ready", session: completionNotice.session, turn: completionNotice.turn });
   syncWorkState();
   const control: HTMLButtonElement | null = selected === null ? document.querySelector(".board button:not(:disabled)") : document.querySelector(`[data-cell="${selected}"]`);
   control?.focus({ preventScroll: true });
@@ -276,6 +286,16 @@ function validateContext(value: unknown): WorkContext {
   const input: Partial<WorkContext> = value;
   if (typeof input.session !== "string" || typeof input.turn !== "string" || !["working", "waiting", "finished"].includes(String(input.state)) || !(input.seconds === null || (typeof input.seconds === "number" && Number.isInteger(input.seconds) && input.seconds >= 5 && input.seconds <= 14400))) throw new Error("The Codex work signal has an invalid duration or state.");
   return input as WorkContext;
+}
+
+function validateUpdate(value: unknown): GameUpdate {
+  if (!value || typeof value !== "object") throw new Error("The Codex update is missing.");
+  const input: Partial<GameUpdate> = value;
+  const next: WorkContext = validateContext(input.context);
+  if (typeof input.pendingCount !== "number" || !Number.isInteger(input.pendingCount) || input.pendingCount < 0) throw new Error("The completion count is invalid.");
+  if (input.notice !== null && (!input.notice || typeof input.notice !== "object" || typeof input.notice.session !== "string" || typeof input.notice.turn !== "string")) throw new Error("The completion notice is invalid.");
+  if ((input.notice === null) !== (input.pendingCount === 0)) throw new Error("The completion notice and count disagree.");
+  return { context: next, notice: input.notice, pendingCount: input.pendingCount };
 }
 
 function renderSequence(board: HTMLElement): void {
@@ -485,8 +505,10 @@ function render(): void {
 }
 
 nativeWindow.interlude = { update(value: unknown): void {
-  const next: WorkContext = validateContext(value);
-  context = next;
+  const next: GameUpdate = validateUpdate(value);
+  context = next.context;
+  completionNotice = next.notice;
+  pendingCount = next.pendingCount;
   if (!round) {
     openRound();
   } else if (round) {

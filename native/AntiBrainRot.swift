@@ -229,7 +229,7 @@ func runEstimate() throws {
             change = work.resume(session, turn)
         default: throw AntiBrainRotError.invalidInput("unknown action")
         }
-        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count)")
+        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         switch change {
         case .open: try show()
         case .refresh: updateWeb()
@@ -289,9 +289,9 @@ func runEstimate() throws {
     }
 
     private func updateWeb() {
-        guard ready, let context, let webView else { return }
+        guard ready, let update: GameUpdate = work.update, let webView else { return }
         do {
-            let data: Data = try JSONEncoder().encode(context)
+            let data: Data = try JSONEncoder().encode(update)
             guard let json: String = String(data: data, encoding: .utf8) else { throw AntiBrainRotError.invalidInput("context encoding") }
             webView.evaluateJavaScript("window.interlude.update(\(json))") { [weak self] _, error in
                 if let error { MainActor.assumeIsolated { self?.report(error) } }
@@ -375,6 +375,7 @@ func runEstimate() throws {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        work.acknowledgeAllCompletions()
         work.dismiss()
         hide(true)
         return false
@@ -385,11 +386,18 @@ func runEstimate() throws {
         guard let body: [String: String] = message.body as? [String: String], let action: String = body["action"] else { report(AntiBrainRotError.invalidInput("game message")); return }
         switch action {
         case "ready": ready = true; updateWeb(); syncFullscreen()
-        case "dismiss": work.dismiss(); hide(true)
+        case "dismiss": work.acknowledgeAllCompletions(); work.dismiss(); hide(true)
+        case "acknowledge-ready":
+            guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion acknowledgement")); return }
+            work.acknowledgeCompletion(session, turn)
+            updateWeb()
+        case "ready-visible":
+            guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion receipt")); return }
+            logger.notice("event=ready_visible session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         case "fullscreen": toggleFullscreen()
         case "escape":
             if presentation.phase != .windowed { apply(presentation.toggleFullscreen()); syncFullscreen() }
-            else { work.dismiss(); hide(true) }
+            else { work.acknowledgeAllCompletions(); work.dismiss(); hide(true) }
         case "error": logger.error("event=game_error detail=\(body["detail"] ?? "Unknown game error", privacy: .private)")
         default: report(AntiBrainRotError.invalidInput("game action"))
         }

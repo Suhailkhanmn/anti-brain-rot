@@ -38,11 +38,37 @@ struct WorkContext: Codable, Equatable {
     }
 }
 
+struct CompletionNotice: Codable, Equatable {
+    let session: String
+    let turn: String
+}
+
+struct GameUpdate: Encodable {
+    let context: WorkContext
+    let notice: CompletionNotice?
+    let pendingCount: Int
+
+    enum CodingKeys: String, CodingKey { case context, notice, pendingCount }
+
+    func encode(to encoder: Encoder) throws {
+        var values: KeyedEncodingContainer<CodingKeys> = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(context, forKey: .context)
+        try values.encode(notice, forKey: .notice)
+        try values.encode(pendingCount, forKey: .pendingCount)
+    }
+}
+
 /** Keeps overlapping Codex turns independent so one completion cannot close another task's game. */
 struct WorkLedger {
     private(set) var tasks: [WorkContext] = []
     private(set) var presentation: PlayPresentation = .idle
     private var completed: WorkContext?
+    private(set) var completionNotices: [CompletionNotice] = []
+
+    var update: GameUpdate? {
+        guard let context: WorkContext = current else { return nil }
+        return GameUpdate(context: context, notice: completionNotices.last, pendingCount: completionNotices.count)
+    }
 
     var current: WorkContext? {
         let active: [WorkContext] = tasks.filter({ $0.state == .working })
@@ -54,7 +80,6 @@ struct WorkLedger {
 
     mutating func start(_ session: String, _ turn: String) -> PresentationChange {
         if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return .none }
-        completed = nil
         tasks.removeAll(where: { $0.session == session })
         tasks.append(WorkContext(session: session, turn: turn, seconds: nil, state: .working))
         if presentation == .ready {
@@ -94,15 +119,16 @@ struct WorkLedger {
 
     mutating func finish(_ session: String, _ turn: String) -> PresentationChange {
         guard var context: WorkContext = remove(session, turn) else { return .none }
+        context.state = .finished
+        completed = context
+        completionNotices.append(CompletionNotice(session: session, turn: turn))
         if tasks.isEmpty {
-            context.state = .finished
-            completed = context
             if presentation == .playing {
                 presentation = .ready
                 return .refresh
             }
             presentation = .idle
-            return .none
+            return .refresh
         }
         return continueRemainingWork()
     }
@@ -110,6 +136,10 @@ struct WorkLedger {
     mutating func cancel(_ session: String, _ turn: String) -> PresentationChange {
         guard remove(session, turn) != nil else { return .none }
         if tasks.isEmpty {
+            if presentation == .playing && !completionNotices.isEmpty {
+                presentation = .ready
+                return .refresh
+            }
             let change: PresentationChange = presentation == .playing ? .hide : .none
             presentation = .idle
             return change
@@ -127,6 +157,14 @@ struct WorkLedger {
 
     mutating func dismiss() { presentation = tasks.isEmpty ? .idle : .dismissed }
 
+    /** Acknowledge only notices the user has seen; later completions remain pending. */
+    mutating func acknowledgeCompletion(_ session: String, _ turn: String) {
+        guard let index: Int = completionNotices.firstIndex(of: CompletionNotice(session: session, turn: turn)) else { return }
+        completionNotices.removeFirst(index + 1)
+    }
+
+    mutating func acknowledgeAllCompletions() { completionNotices.removeAll() }
+
     mutating func present() -> PresentationChange {
         guard current != nil, !needsAttention else { return .none }
         presentation = current?.state == .finished ? .ready : .playing
@@ -142,6 +180,7 @@ struct WorkLedger {
     mutating func clear() {
         tasks.removeAll()
         completed = nil
+        completionNotices.removeAll()
         presentation = .idle
     }
 }
