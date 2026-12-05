@@ -6,7 +6,7 @@ A little play while Codex works. Minimal brain games open during work, then show
 - Difficulty follows Codex’s approximate work duration.
 - Unfinished puzzles stay on your Mac.
 - No accounts, analytics, or network requests from the game.
-- Larger game boards, light/dark palettes, and a saved **Quiet colors** preference.
+- Larger game boards, GitHub Primer light/dark palettes following your Mac’s appearance, and a saved **Quiet colors** preference.
 
 [Design principles and source review](docs/attention-friendly-design.md).
 
@@ -23,7 +23,7 @@ npm run install:plugin
 
 Review and trust the seven plugin hooks in Codex’s `/hooks` browser, then fully quit and reopen Codex once so existing chats load the plugin. After that, games open automatically for tasks in every project, including when another app is in front. When work finishes, a highlighted **Codex is ready** prompt appears below the puzzle. Choose **Switch to Codex** or **Keep playing**; completion never takes focus away from your puzzle. Questions and approvals return you to Codex, and the game returns when work resumes. Overlapping tasks share one uninterrupted puzzle until the remaining work finishes. Time estimates choose the next puzzle; they never replace the one you are solving. The window opens large and remembers your size. Use **Back to Codex** or Escape at any time; the menu bar also lets you pause automatic games.
 
-The installer generates machine-specific hook and MCP configuration locally. Those files are excluded from Git. The existing `interlude` integration identifiers remain stable to preserve saved puzzles. Codex can require a fresh hook review after an update.
+The installer generates machine-specific hook and MCP configuration locally. Those files are excluded from Git. The existing `interlude` integration identifiers remain stable to preserve saved puzzles. The companion app and hook bundle are versioned independently so palette-only releases can retain the reviewed hook bundle. Codex can require a fresh hook review when the hook bundle changes.
 
 ## Check
 

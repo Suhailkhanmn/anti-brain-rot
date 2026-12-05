@@ -1,56 +1,62 @@
+/* GitHub Primer Primitives 11.10.0 default light/dark colors: https://primer.style/product/primitives/color/ */
 :root {
   color-scheme: light dark;
-  --bg: #f6f3ee;
-  --surface: #fffdf9;
-  --ink: #30263e;
-  --muted: #6b6175;
-  --line: #d7cfdc;
-  --control: #887394;
-  --accent: #6940b4;
-  --accent-wash: #e9dff8;
-  --tile: #eee6fa;
-  --tile-edge: #927ea9;
-  --success: #326044;
-  --success-wash: #d5ead9;
-  --on: #f1b86b;
-  --on-ink: #644112;
-  --error: #98402f;
-  --error-wash: #f7e0d8;
-  --shape-0: #d6e8f5;
-  --shape-1: #f7d8c6;
-  --shape-2: #e3dcf7;
-  --shape-3: #d7ead8;
-  --shape-4: #f6e7ad;
-  --shape-5: #f1d7e7;
-  --shape-ink: #30263e;
+  --bg: #ffffff;
+  --surface: #f6f8fa;
+  --ink: #1f2328;
+  --muted: #59636e;
+  --line: #d1d9e0;
+  --control: #818b98;
+  --accent: #0969da;
+  --accent-wash: #ddf4ff;
+  --tile: #f6f8fa;
+  --tile-edge: #818b98;
+  --primary: #1f883d;
+  --primary-hover: #1c8139;
+  --on-primary: #ffffff;
+  --success: #1a7f37;
+  --success-wash: #dafbe1;
+  --on: #fff8c5;
+  --on-ink: #9a6700;
+  --error: #d1242f;
+  --error-wash: #ffebe9;
+  --shape-0: #ddf4ff;
+  --shape-1: #fff1e5;
+  --shape-2: #fbefff;
+  --shape-3: #dafbe1;
+  --shape-4: #fff8c5;
+  --shape-5: #ffeff7;
+  --shape-ink: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   font-synthesis: none;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #211f29;
-    --surface: #2a2733;
-    --ink: #f3edf8;
-    --muted: #c0b5cb;
-    --line: #51495d;
-    --control: #ab98bc;
-    --accent: #c5a8f9;
-    --accent-wash: #433255;
-    --tile: #393046;
-    --tile-edge: #a68bbf;
-    --success: #b2e0bc;
-    --success-wash: #2e4738;
-    --on: #efbd7e;
-    --on-ink: #5b3915;
-    --error: #ffc1ae;
-    --error-wash: #50312e;
-    --shape-0: #a9c9df;
-    --shape-1: #e8bca6;
-    --shape-2: #c9b7ec;
-    --shape-3: #b0d2b1;
-    --shape-4: #dfcf8e;
-    --shape-5: #dcb1cc;
+    --bg: #0d1117;
+    --surface: #151b23;
+    --ink: #f0f6fc;
+    --muted: #9198a1;
+    --line: #3d444d;
+    --control: #656c76;
+    --accent: #4493f8;
+    --accent-wash: #388bfd1a;
+    --tile: #151b23;
+    --tile-edge: #656c76;
+    --primary: #238636;
+    --primary-hover: #29903b;
+    --success: #3fb950;
+    --success-wash: #2ea04326;
+    --on: #bb800926;
+    --on-ink: #d29922;
+    --error: #f85149;
+    --error-wash: #f851491a;
+    --shape-0: #388bfd1a;
+    --shape-1: #db6d281a;
+    --shape-2: #ab7df826;
+    --shape-3: #2ea04326;
+    --shape-4: #bb800926;
+    --shape-5: #db61a21a;
   }
 }
 
@@ -104,8 +110,8 @@ button, kbd { -webkit-user-select: none; user-select: none; }
 .ready-question { font-size: 13px; color: var(--muted); margin: 0; }
 .ready-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .keep-playing { min-height: 44px; padding: 8px 4px; border: 0; background: none; color: var(--ink); font-size: 13px; }
-.switch-ready { min-height: 44px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent); color: var(--bg); font-size: 14px; font-weight: 600; }
-.switch-ready:hover { filter: brightness(1.08); }
+.switch-ready { min-height: 44px; padding: 10px 14px; border: 1px solid var(--primary); border-radius: 10px; background: var(--primary); color: var(--on-primary); font-size: 14px; font-weight: 600; }
+.switch-ready:hover { background: var(--primary-hover); }
 @keyframes ready-arrive { 0% { opacity: 0; transform: translateY(8px); box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 24%, transparent); } 35% { opacity: 1; transform: translateY(0); } 100% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent); } }
 .sequence { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 0 0 18px; font-size: clamp(38px, 5vh, 54px); font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -.8px; }
 .sequence-number { display: grid; place-items: center; min-width: 47px; height: 64px; }
@@ -151,8 +157,8 @@ button, kbd { -webkit-user-select: none; user-select: none; }
 .sudoku-board { gap: 14px; }
 .solved-board { gap: 28px; }
 .success-mark { display: grid; place-items: center; width: 100px; height: 100px; border: 1px solid var(--success); border-radius: 32px; background: var(--success-wash); color: var(--success); font-size: 44px; animation: arrive .22s ease-out; }
-.next { min-height: 48px; padding: 12px 26px; border: 1px solid var(--accent); border-radius: 13px; background: var(--accent); color: var(--bg); font-size: 16px; font-weight: 550; }
-.next:hover { filter: brightness(1.08); }
+.next { min-height: 48px; padding: 12px 26px; border: 1px solid var(--primary); border-radius: 13px; background: var(--primary); color: var(--on-primary); font-size: 16px; font-weight: 550; }
+.next:hover { background: var(--primary-hover); }
 .footer { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .return-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; }
 .saved-mark { color: var(--success); }
