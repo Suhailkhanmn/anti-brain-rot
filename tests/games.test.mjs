@@ -3,6 +3,8 @@ import test from "node:test";
 import { countSudokuSolutions, gameForEstimate, makeLights, makeMath, makePairs, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights } from "../dist/games.mjs";
 import { parseStreak, recordDay, streakSummary } from "../dist/streaks.mjs";
 import { thoughtQuestions, makeThought } from "../dist/thoughts.mjs";
+import { answerQuiz, drawQuiz, parseQuizDeck, parseQuizRound } from "../dist/quiz.mjs";
+import { quizQuestions } from "../dist/quiz-questions.mjs";
 
 test("approximate work duration chooses a suitable puzzle", () => {
   for (const duration of [null,5,24,25,59,60,119,120,14400]) {
@@ -77,24 +79,45 @@ test("mini sudoku always has one solution, consistent clues, and valid rows, col
   }
 });
 
-test("weird facts have sources and draw without repeats across a cycle", async () => {
-  const { weirdFacts, drawFact } = await import("../dist/facts.mjs");
-  assert.ok(weirdFacts.length >= 12);
-  assert.equal(new Set(weirdFacts.map(fact => fact.id)).size, weirdFacts.length);
-  for (const fact of weirdFacts) {
-    assert.equal(new URL(fact.url).protocol, "https:");
-    assert.ok(fact.headline.length > 25 && fact.detail.length > 100 && fact.source.length > 3);
+test("quiz bank has four distinct answers and a source for every reveal", () => {
+  assert.equal(quizQuestions.length, 20);
+  assert.equal(new Set(quizQuestions.map(question => question.id)).size, 20);
+  for (const question of quizQuestions) {
+    assert.equal(question.choices.length, 4);
+    assert.equal(new Set(question.choices).size, 4);
+    assert.ok(Number.isInteger(question.answer) && question.answer >= 0 && question.answer <= 3);
+    assert.equal(new URL(question.source.url).protocol, "https:");
+    assert.ok(question.explanation.length > 60);
   }
-  let seen = [];
-  const drawn = [];
-  for (let i = 0; i < weirdFacts.length; i++) {
-    const draw = drawFact(seen, i % 2 === 0 ? 0 : .99999);
-    seen = draw.seen;
-    drawn.push(draw.fact.id);
+});
+
+test("quiz deck resumes across reloads without repeating a question within a deck", () => {
+  let deck = parseQuizDeck(null);
+  let previous = null;
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const seen = new Set();
+    for (let index = 0; index < 20; index++) {
+      const draw = drawQuiz(deck, index % 2 === 0 ? 0 : .999999);
+      assert.notEqual(draw.round.questionId, previous);
+      assert.ok(!seen.has(draw.round.questionId));
+      seen.add(draw.round.questionId);
+      previous = draw.round.questionId;
+      deck = parseQuizDeck(JSON.stringify(draw.deck));
+    }
+    assert.equal(seen.size, 20);
   }
-  assert.equal(new Set(drawn).size, weirdFacts.length);
-  const next = drawFact(seen, 0);
-  assert.notEqual(next.fact.id, drawn.at(-1));
-  assert.throws(() => drawFact([], 1));
-  assert.throws(() => drawFact([], NaN));
+  assert.throws(() => drawQuiz(deck, 1));
+  assert.throws(() => parseQuizDeck('{"version":1,"pending":["missing"],"last":null}'));
+  assert.throws(() => parseQuizDeck('{"version":1,"pending":[],"last":false}'));
+});
+
+test("quiz answers are immutable, validated and committed once", () => {
+  const round = { questionId: quizQuestions[0].id, selected: null };
+  const answered = answerQuiz(round, 0);
+  assert.equal(round.selected, null);
+  assert.equal(answered.selected, 0);
+  assert.deepEqual(parseQuizRound(answered), answered);
+  assert.throws(() => answerQuiz(answered, 1));
+  assert.throws(() => parseQuizRound({ questionId: round.questionId, selected: 4 }));
+  assert.throws(() => parseQuizRound({ questionId: "missing", selected: null }));
 });

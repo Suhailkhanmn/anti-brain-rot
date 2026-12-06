@@ -1,9 +1,9 @@
-export type GameKind = "sequence" | "memory" | "lights" | "sudoku" | "math" | "pairs" | "thought";
+export type GameKind = "quiz" | "sequence" | "memory" | "lights" | "sudoku" | "math" | "pairs" | "thought";
 export type SequencePuzzle = { values: number[]; answer: number; explanation: string; choices: number[] };
 export type SudokuPuzzle = { solution: number[]; clues: number[] };
 export type MathPuzzle = { expression: string; answer: number; choices: number[]; explanation: string };
 export type PairPuzzle = { values: number[]; target: number };
-export const gameKinds: readonly GameKind[] = ["sequence", "math", "pairs", "memory", "lights", "sudoku", "thought"];
+export const gameKinds: readonly GameKind[] = ["quiz", "sequence", "math", "pairs", "memory", "lights", "sudoku", "thought"];
 
 export function gameForEstimate(seconds: number | null, previous: GameKind | null): GameKind {
   const options: GameKind[] = seconds === null || seconds < 25 ? ["sequence", "math", "thought"] : seconds < 60 ? ["memory", "math", "pairs", "thought"] : seconds < 120 ? ["lights", "pairs", "thought"] : ["sudoku", "lights", "pairs", "thought"];

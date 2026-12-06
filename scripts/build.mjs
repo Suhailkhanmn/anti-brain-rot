@@ -30,6 +30,7 @@ execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, join(root, "dis
 await build({ entryPoints: [join(root, "src/games.ts")], outfile: join(root, "dist/games.mjs"), bundle: true, platform: "node", format: "esm" });
 await build({ entryPoints: [join(root, "src/streaks.ts")], outfile: join(root, "dist/streaks.mjs"), bundle: true, platform: "node", format: "esm" });
 await build({ entryPoints: [join(root, "src/thoughts.ts")], outfile: join(root, "dist/thoughts.mjs"), bundle: true, platform: "node", format: "esm" });
-await build({ entryPoints: [join(root, "src/facts.ts")], outfile: join(root, "dist/facts.mjs"), bundle: true, platform: "node", format: "esm" });
+await build({ entryPoints: [join(root, "src/quiz.ts")], outfile: join(root, "dist/quiz.mjs"), bundle: true, platform: "node", format: "esm" });
+await build({ entryPoints: [join(root, "src/quiz-questions.ts")], outfile: join(root, "dist/quiz-questions.mjs"), bundle: true, platform: "node", format: "esm" });
 await rm(staging, { recursive: true });
 console.log(`Built Anti Brain Rot ${version}.`);

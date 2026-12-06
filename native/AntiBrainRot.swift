@@ -92,6 +92,9 @@ func runEstimate() throws {
     private var window: NSWindow?
     private var webView: WKWebView?
     private var video: VideoPane?
+    private var splitView: NSStackView?
+    private var videoVisible: Bool = true
+    private var minimumWindowWidth: CGFloat { videoVisible ? 960 : 540 }
     private var placement: DisplayPlacement?
     private var appliedCompanionID: UInt32?
     private var singleScreenFrame: NSRect?
@@ -108,6 +111,7 @@ func runEstimate() throws {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         paused = UserDefaults.standard.bool(forKey: "interlude.paused")
+        videoVisible = UserDefaults.standard.object(forKey: "interlude.videoVisible") == nil || UserDefaults.standard.bool(forKey: "interlude.videoVisible")
         let preference: Any? = UserDefaults.standard.object(forKey: "interlude.fullscreen")
         presentation = WindowPresentation(prefersFullscreen: preference == nil || UserDefaults.standard.bool(forKey: "interlude.fullscreen"))
         configureMenu()
@@ -248,7 +252,7 @@ func runEstimate() throws {
             } else { hide(action != "cancel") }
         case .none: break
         }
-        if action == "start" && change != .none && work.presentation == .playing { video?.beginWork() }
+        if action == "start" && change != .none && work.presentation == .playing && videoVisible { video?.beginWork() }
     }
 
     private func show() throws {
@@ -276,7 +280,7 @@ func runEstimate() throws {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 960, height: 660)
+        panel.minSize = NSSize(width: minimumWindowWidth, height: 660)
         panel.collectionBehavior = [.fullScreenPrimary]
         panel.backgroundColor = NSColor.windowBackgroundColor
         guard let videoURL: URL = Bundle.main.url(forResource: "video", withExtension: "html", subdirectory: "web") else { throw AntiBrainRotError.missingResource("video player") }
@@ -288,12 +292,14 @@ func runEstimate() throws {
         split.spacing = 1
         split.wantsLayer = true
         split.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        split.setVisibilityPriority(videoVisible ? .mustHold : .notVisible, for: videoPane.view)
+        splitView = split
         panel.contentView = split
         video = videoPane
         panel.delegate = self
         if let screen: NSScreen = NSScreen.main {
             let area: NSRect = screen.visibleFrame
-            panel.minSize = NSSize(width: min(960, area.width - 80), height: min(660, area.height - 64))
+            panel.minSize = NSSize(width: min(minimumWindowWidth, area.width - 80), height: min(660, area.height - 64))
             if !panel.setFrameUsingName("AntiBrainRot.PlayWindow") {
                 panel.setFrame(area.insetBy(dx: 40, dy: 32), display: false)
             }
@@ -309,7 +315,7 @@ func runEstimate() throws {
         do {
             let data: Data = try JSONEncoder().encode(update)
             guard let json: String = String(data: data, encoding: .utf8) else { throw AntiBrainRotError.invalidInput("context encoding") }
-            webView.evaluateJavaScript("window.interlude.setDisplayMode('\(presentation.displayMode.rawValue)');window.interlude.update(\(json))") { [weak self] _, error in
+            webView.evaluateJavaScript("window.interlude.setDisplayMode('\(presentation.displayMode.rawValue)');window.interlude.setVideoVisible(\(videoVisible));window.interlude.update(\(json))") { [weak self] _, error in
                 if let error { MainActor.assumeIsolated { self?.report(error) } }
             }
         } catch { report(error) }
@@ -318,6 +324,27 @@ func runEstimate() throws {
     private func hide(_ returnToHost: Bool) {
         video?.suspend()
         apply(returnToHost ? presentation.returnToHost() : presentation.hide())
+    }
+
+    private func toggleVideo() {
+        guard let window, let splitView, let video else { report(AntiBrainRotError.missingResource("video layout")); return }
+        videoVisible.toggle()
+        UserDefaults.standard.set(videoVisible, forKey: "interlude.videoVisible")
+        splitView.setVisibilityPriority(videoVisible ? .mustHold : .notVisible, for: video.view)
+        if let area: NSRect = window.screen?.visibleFrame {
+            let width: CGFloat = min(minimumWindowWidth, area.width)
+            window.minSize = NSSize(width: width, height: min(660, area.height))
+            if presentation.phase == .windowed && window.frame.width < width {
+                var frame: NSRect = window.frame
+                frame.size.width = width
+                frame.origin.x = max(area.minX, min(frame.minX, area.maxX - width))
+                window.setFrame(frame, display: true)
+            }
+        }
+        if videoVisible && window.isVisible && !window.isMiniaturized && work.presentation != .attention { video.resume() }
+        else { video.suspend() }
+        logger.notice("event=video_visibility state=\(self.videoVisible ? "shown" : "hidden", privacy: .public)")
+        updateWeb()
     }
 
     private func apply(_ effects: [WindowEffect]) {
@@ -330,7 +357,7 @@ func runEstimate() throws {
                     if appliedCompanionID != placement.target.id {
                         if appliedCompanionID == nil { singleScreenFrame = window.frame }
                         window.setFrameAutosaveName("")
-                        window.minSize = NSSize(width: min(960, placement.target.usableFrame.width), height: min(660, placement.target.usableFrame.height))
+                        window.minSize = NSSize(width: min(minimumWindowWidth, placement.target.usableFrame.width), height: min(660, placement.target.usableFrame.height))
                         window.setFrame(placement.target.usableFrame, display: true)
                         appliedCompanionID = placement.target.id
                     }
@@ -341,7 +368,7 @@ func runEstimate() throws {
                     if appliedCompanionID != nil, let singleScreenFrame, let window {
                         let area: NSRect = placement?.target.usableFrame ?? singleScreenFrame
                         let restored: NSRect = area.contains(singleScreenFrame) ? singleScreenFrame : area.insetBy(dx: 40, dy: 32)
-                        window.minSize = NSSize(width: min(960, area.width - 80), height: min(660, area.height - 64))
+                        window.minSize = NSSize(width: min(minimumWindowWidth, area.width - 80), height: min(660, area.height - 64))
                         window.setFrame(restored, display: false)
                         window.setFrameAutosaveName("AntiBrainRot.PlayWindow")
                         appliedCompanionID = nil
@@ -349,7 +376,7 @@ func runEstimate() throws {
                     window?.makeKeyAndOrderFront(nil)
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                video?.resume()
+                if videoVisible { video?.resume() }
             case .enterFullscreen, .exitFullscreen:
                 window?.toggleFullScreen(nil)
             case .hide, .hideAndReturn:
@@ -413,7 +440,7 @@ func runEstimate() throws {
         alert.runModal()
     }
     func windowDidMiniaturize(_ notification: Notification) { video?.suspend() }
-    func windowDidDeminiaturize(_ notification: Notification) { video?.resume() }
+    func windowDidDeminiaturize(_ notification: Notification) { if videoVisible && work.presentation != .attention { video?.resume() } }
 
     private func finish(_ returnToHost: Bool) {
         hide(returnToHost)
@@ -444,6 +471,7 @@ func runEstimate() throws {
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion receipt")); return }
             logger.notice("event=ready_visible session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         case "fullscreen": toggleFullscreen()
+        case "toggle-video": toggleVideo()
         case "escape":
             if presentation.phase != .windowed { apply(presentation.toggleFullscreen()); syncFullscreen() }
             else { work.acknowledgeAllCompletions(); work.dismiss(); hide(true) }

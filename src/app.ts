@@ -1,15 +1,15 @@
 import { gameForEstimate, gameKinds, makeLights, makeMath, makePairs, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights, type GameKind, type MathPuzzle, type PairPuzzle, type SequencePuzzle, type SudokuPuzzle } from "./games";
 import { themes, parseThemeSelection, type ThemeSelection } from "./themes";
 import { makeThought, type ThoughtQuestion } from "./thoughts";
-import { drawFact, type WeirdFact, type FactDraw } from "./facts";
+import { answerQuiz, drawQuiz, parseQuizDeck, parseQuizRound, questionForRound, type ChoiceIndex, type QuizDeck, type QuizDraw, type QuizQuestion, type QuizRound } from "./quiz";
 import { localDay, parseStreak, recentDays, recordDay, streakSummary, type StreakLedger, type StreakSummary } from "./streaks";
 
-type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "ready-visible" | "open-source"; detail?: string; session?: string; turn?: string };
+type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "ready-visible" | "open-source" | "toggle-video"; detail?: string; session?: string; turn?: string };
 type WorkContext = { session: string; turn: string; seconds: number | null; state: "working" | "waiting" | "finished" };
 type CompletionNotice = { session: string; turn: string };
 type GameUpdate = { context: WorkContext; notice: CompletionNotice | null; pendingCount: number };
-type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void; setDisplayMode: (mode: "single" | "companion") => void } };
-type RoundState = { kind: GameKind; sequence: SequencePuzzle | null; memory: number[]; matched: number[]; lights: boolean[]; sudoku: SudokuPuzzle | null; entries: number[]; solved: boolean; math: MathPuzzle | null; pairs: PairPuzzle | null; thought: ThoughtQuestion | null; thoughtRevealed: boolean };
+type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void; setDisplayMode: (mode: "single" | "companion") => void; setVideoVisible: (visible: boolean) => void } };
+type RoundState = { kind: GameKind; sequence: SequencePuzzle | null; memory: number[]; matched: number[]; lights: boolean[]; sudoku: SudokuPuzzle | null; entries: number[]; solved: boolean; math: MathPuzzle | null; pairs: PairPuzzle | null; thought: ThoughtQuestion | null; thoughtRevealed: boolean; quiz: QuizRound | null };
 type GameMode = "auto" | GameKind;
 type ColorMode = "playful" | "quiet";
 const nativeWindow: NativeWindow = window as NativeWindow;
@@ -18,10 +18,8 @@ let context: WorkContext = { session: "", turn: "", seconds: null, state: "worki
 let completionNotice: CompletionNotice | null = null;
 let pendingCount: number = 0;
 let round: RoundState | null = null;
-let contentView: "fact" | "game" = "fact";
-let fact: WeirdFact | null = null;
-let factsSeen: readonly string[] = [];
-let factRevealed: boolean = false;
+let quizDeck: QuizDeck = parseQuizDeck(null);
+let videoVisible: boolean = true;
 let displayMode: "single" | "companion" = "single";
 let revealed: number[] = [];
 let selected: number | null = null;
@@ -33,11 +31,11 @@ let dismissedReady: string | null = null;
 let announcedReady: string | null = null;
 let selectedTheme: ThemeSelection = "system";
 let fullscreenActive: boolean = false;
-let gameMode: GameMode = "auto";
+let gameMode: GameMode = "quiz";
 let streak: StreakLedger | null = null;
 let streakError: string | null = null;
 let pendingDays: string[] = [];
-const gameNames: Record<GameKind, string> = { sequence: "Number patterns", math: "Quick maths", pairs: "Number pairs", memory: "Memory", lights: "Lights out", sudoku: "Mini Sudoku", thought: "Strange questions" };
+const gameNames: Record<GameKind, string> = { quiz: "Quiz", sequence: "Number patterns", math: "Mental Math", pairs: "Number pairs", memory: "Memory", lights: "Lights out", sudoku: "Mini Sudoku", thought: "Strange questions" };
 
 function restoreStreak(): void {
   try { streak = parseStreak(localStorage.getItem("interlude.streak")); streakError = null; }
@@ -72,6 +70,34 @@ function syncFullscreen(): void {
   if (control) {
     control.textContent = fullscreenActive ? "Exit full screen" : "Full screen";
     control.setAttribute("aria-pressed", String(fullscreenActive));
+  }
+}
+
+function syncVideoToggle(): void {
+  const control: HTMLButtonElement | null = document.querySelector(".video-toggle");
+  if (!control) return;
+  control.textContent = videoVisible ? "Hide video" : "Show video";
+  control.setAttribute("aria-pressed", String(videoVisible));
+  control.setAttribute("aria-label", videoVisible ? "Hide video" : "Show video");
+}
+
+function restoreQuizDeck(): void {
+  try {
+    quizDeck = parseQuizDeck(localStorage.getItem("interlude.quizDeck"));
+    native({ action: "ready" });
+  } catch (error: unknown) {
+    const detail: string = error instanceof Error ? error.message : "The saved question order could not be read.";
+    native({ action: "error", detail });
+    root.classList.add("recovering");
+    const recovery: HTMLElement = element("main", "theme-recovery", "");
+    recovery.append(element("h1", "title", "Your question order couldn’t load."), element("p", "description", "Reset the question order to continue. Your saved answers and streak will stay."), button("Reset question order", "next", (): void => {
+      const fresh: QuizDeck = parseQuizDeck(null);
+      localStorage.setItem("interlude.quizDeck", JSON.stringify(fresh));
+      quizDeck = fresh;
+      root.classList.remove("recovering");
+      native({ action: "ready" });
+    }));
+    root.replaceChildren(recovery);
   }
 }
 
@@ -111,7 +137,7 @@ function restoreTheme(): "ready" | "needs-reset" {
       chooseTheme("system");
       root.classList.remove("recovering");
       restoreColorMode();
-      native({ action: "ready" });
+      restoreQuizDeck();
     }), button("Back to Codex", "back", (): void => native({ action: "dismiss" })));
     root.classList.add("recovering");
     root.replaceChildren(recovery);
@@ -216,7 +242,9 @@ function readSavedRound(kind: GameKind): RoundState | null {
   if (saved.kind === "math" && (!saved.math || typeof saved.math.expression !== "string" || typeof saved.math.explanation !== "string" || !Number.isInteger(saved.math.answer) || !Array.isArray(saved.math.choices) || saved.math.choices.length !== 4 || new Set(saved.math.choices).size !== 4 || !saved.math.choices.every(Number.isInteger) || !saved.math.choices.includes(saved.math.answer))) throw new Error("Saved maths puzzle is invalid.");
   if (saved.kind === "pairs" && (!saved.pairs || !Array.isArray(saved.pairs.values) || saved.pairs.values.length !== 6 || !saved.pairs.values.every(Number.isInteger) || !Number.isInteger(saved.pairs.target) || saved.entries.length > 2 || saved.entries.some((entry: number): boolean => !Number.isInteger(entry) || entry < 0 || entry > 5))) throw new Error("Saved number pairs are invalid.");
   if (saved.kind === "thought" && (!saved.thought || typeof saved.thought.id !== "string" || typeof saved.thought.question !== "string" || typeof saved.thought.angle !== "string" || typeof saved.thoughtRevealed !== "boolean")) throw new Error("Saved thought question is invalid.");
-  return { ...saved, math: saved.math ?? null, pairs: saved.pairs ?? null, thought: saved.thought ?? null, thoughtRevealed: saved.thoughtRevealed ?? false } as RoundState;
+  const quiz: QuizRound | null = saved.kind === "quiz" ? parseQuizRound(saved.quiz) : null;
+  if (quiz !== null && saved.solved !== (quiz.selected !== null)) throw new Error("The saved quiz answer and completion disagree.");
+  return { ...saved, quiz, math: saved.math ?? null, pairs: saved.pairs ?? null, thought: saved.thought ?? null, thoughtRevealed: saved.thoughtRevealed ?? false } as RoundState;
 }
 
 function createRound(): void {
@@ -227,57 +255,48 @@ function createRound(): void {
   const previousThought: string | null = round?.thought?.id ?? null;
   const kind: GameKind = gameMode === "auto" ? gameForEstimate(context.seconds, round?.kind ?? null) : gameMode;
   const sudoku: SudokuPuzzle | null = kind === "sudoku" ? makeSudoku() : null;
-  round = { kind, sequence: kind === "sequence" ? makeSequence() : null, memory: kind === "memory" ? memoryDeck() : [], matched: [], lights: kind === "lights" ? makeLights() : [], sudoku, entries: sudoku ? [...sudoku.clues] : [], solved: false, math: kind === "math" ? makeMath(context.seconds) : null, pairs: kind === "pairs" ? makePairs() : null, thought: kind === "thought" ? makeThought(previousThought) : null, thoughtRevealed: false };
+  const draw: QuizDraw | null = kind === "quiz" ? drawQuiz(quizDeck, Math.random()) : null;
+  if (draw) quizDeck = draw.deck;
+  round = { kind, sequence: kind === "sequence" ? makeSequence() : null, memory: kind === "memory" ? memoryDeck() : [], matched: [], lights: kind === "lights" ? makeLights() : [], sudoku, entries: sudoku ? [...sudoku.clues] : [], solved: false, math: kind === "math" ? makeMath(context.seconds) : null, pairs: kind === "pairs" ? makePairs() : null, thought: kind === "thought" ? makeThought(previousThought) : null, thoughtRevealed: false, quiz: draw?.round ?? null };
   save();
+  if (draw) {
+    try { localStorage.setItem("interlude.quizDeck", JSON.stringify(quizDeck)); }
+    catch (error: unknown) { lastStorageError = "Your question order couldn’t be saved."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); }
+  }
 }
 
 function nextRound(): void {
-  contentView = "game";
   createRound();
   render();
 }
 
-function nextFact(): void {
-  const draw: FactDraw = drawFact(factsSeen, Math.random());
-  fact = draw.fact;
-  factsSeen = draw.seen;
-  factRevealed = false;
-  contentView = "fact";
-  render();
-}
-
-function startStreakGame(): void {
-  contentView = "game";
-  if (!round || round.solved) createRound();
-  render();
-  document.querySelector<HTMLButtonElement>(".board button")?.focus({ preventScroll: true });
-}
-
-function factGameLabel(): string {
-  if (streak === null) return "Play a game →";
-  const summary: StreakSummary = streakSummary(streak, localDay(new Date()));
-  return summary.completedToday ? "Play a little more →" : summary.current > 0 ? "Keep your game streak →" : "Start your game streak →";
-}
-
-function renderFact(board: HTMLElement): void {
-  if (!fact) throw new Error("The weird fact is missing.");
-  board.append(element("h1", "fact-headline", fact.headline));
-  if (!factRevealed) {
-    const reveal: HTMLButtonElement = button("Reveal more details", "next fact-reveal", (): void => {
-      factRevealed = true;
-      render();
-      document.querySelector<HTMLButtonElement>(".fact-play")?.focus({ preventScroll: true });
+function renderQuiz(board: HTMLElement): void {
+  if (!round?.quiz) throw new Error("The quiz question is missing.");
+  const question: QuizQuestion = questionForRound(round.quiz);
+  const answer: ChoiceIndex | null = round.quiz.selected;
+  const choices: HTMLElement = element("div", "quiz-choices", "");
+  for (const [index, text] of question.choices.entries()) {
+    const correct: boolean = answer !== null && index === question.answer;
+    const selectedAnswer: boolean = answer === index;
+    const choice: HTMLButtonElement = button("", `quiz-choice${correct ? " correct" : ""}${selectedAnswer && !correct ? " incorrect" : ""}`, (): void => {
+      if (!round?.quiz || round.quiz.selected !== null) return;
+      round.quiz = answerQuiz(round.quiz, index as ChoiceIndex);
+      complete();
+      document.querySelector<HTMLElement>(".quiz-reveal")?.scrollIntoView({ block: "nearest" });
     });
-    reveal.setAttribute("aria-expanded", "false");
-    board.append(reveal);
-    return;
+    choice.disabled = answer !== null;
+    choice.dataset.choice = String(index);
+    choice.setAttribute("aria-label", `${String.fromCharCode(65 + index)}. ${text}${correct ? ". Correct answer" : selectedAnswer ? ". Your answer" : ""}`);
+    choice.append(element("span", "quiz-letter", correct ? "✓" : selectedAnswer ? "×" : String.fromCharCode(65 + index)), element("span", "quiz-option-copy", text));
+    choices.append(choice);
   }
-  const detail: HTMLElement = element("p", "fact-detail", fact.detail);
-  board.append(detail, button(`${fact.source} ↗`, "fact-source", (): void => native({ action: "open-source", detail: fact!.url })));
-  const actions: HTMLElement | null = document.querySelector("#feedback");
-  if (!actions) throw new Error("The fact action area is missing.");
-  actions.className = "fact-actions";
-  actions.append(button(factGameLabel(), "next fact-play", startStreakGame));
+  board.append(choices);
+  if (answer === null) { feedback("Take a guess. The reveal is half the fun."); return; }
+  const result: HTMLElement = element("div", "quiz-reveal", "");
+  result.setAttribute("role", "status");
+  result.append(element("p", "quiz-verdict", answer === question.answer ? "That’s the one." : `Plot twist: it’s ${String.fromCharCode(65 + question.answer)}.`), element("p", "quiz-explanation", question.explanation), button(`${question.source.title} ↗`, "quiz-source", (): void => native({ action: "open-source", detail: question.source.url })), button("Next question →", "next", nextRound));
+  board.append(result);
+  feedback(streakError ?? (streak === null ? "Answer saved. Your streak is unavailable." : "Answered. That counts toward today’s streak."));
 }
 
 function openRound(): void {
@@ -286,12 +305,12 @@ function openRound(): void {
   revealed = [];
   selected = null;
   try {
+    const stored: string | null = localStorage.getItem("interlude.activity");
+    if (stored !== null && stored !== "auto" && !gameKinds.includes(stored as GameKind)) throw new Error("The saved activity is invalid.");
+    gameMode = stored === null ? "quiz" : stored as GameMode;
     const activeKind: string | null = localStorage.getItem("interlude.activeKind");
-    if (activeKind !== null && !gameKinds.includes(activeKind as GameKind)) throw new Error("The saved puzzle selection is invalid.");
-    const storedMode: string | null = localStorage.getItem("interlude.gameMode");
-    if (storedMode !== null && storedMode !== "auto" && !gameKinds.includes(storedMode as GameKind)) throw new Error("The saved game preference is invalid.");
-    gameMode = storedMode === null ? "auto" : storedMode as GameMode;
-    round = readSavedRound((activeKind as GameKind | null) ?? gameForEstimate(context.seconds, null));
+    const kind: GameKind = gameMode === "auto" ? activeKind !== null && gameKinds.includes(activeKind as GameKind) ? activeKind as GameKind : gameForEstimate(context.seconds, null) : gameMode;
+    round = readSavedRound(kind);
   }
   catch (error: unknown) {
     round = null;
@@ -299,9 +318,8 @@ function openRound(): void {
     root.replaceChildren(element("main", "fatal-error", "Your saved puzzle couldn’t be opened. You can start a fresh one."), button("Start a fresh puzzle", "next", nextRound), button("Back to Codex", "back", (): void => native({ action: "dismiss" })));
     return;
   }
-  if (!round || round.solved) createRound();
-  if (!fact) nextFact();
-  else render();
+  if (!round) createRound();
+  render();
 }
 
 function complete(): void {
@@ -597,7 +615,7 @@ function showSettings(): void {
   const tone: HTMLButtonElement = button("Quiet colours", "tone-toggle settings-row", toggleColorMode);
   tone.setAttribute("aria-pressed", String(colorMode === "quiet"));
   const full: HTMLButtonElement = button("Full screen", "fullscreen-toggle settings-row", (): void => native({ action: "fullscreen" }));
-  settings.append(tone, full);
+  settings.append(tone, full, button("More games", "settings-row", (): void => { sheet.close(); showGames(); }));
   sheet.append(settings);
   sheet.showModal();
   syncFullscreen();
@@ -625,28 +643,55 @@ function showStreak(): void {
       cell.setAttribute("aria-label", `${day}, ${done ? "completed" : "not completed"}`);
       week.append(cell);
     }
-    sheet.append(week, element("p", "streak-best", `Best: ${summary.best} day${summary.best === 1 ? "" : "s"}`), element("p", "sheet-description", "Finish a puzzle or reflect on a strange question to count today. Your streak stays on this Mac."));
+    sheet.append(week, element("p", "streak-best", `Best: ${summary.best} day${summary.best === 1 ? "" : "s"}`), element("p", "sheet-description", "Answer a quiz, finish a puzzle, or reflect on a strange question to count today. Your streak stays on this Mac."));
   }
   sheet.showModal();
 }
 
+function saveActivity(mode: GameMode): void {
+  try { localStorage.setItem("interlude.activity", mode); }
+  catch (error: unknown) { lastStorageError = "Your activity choice couldn’t be saved."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); }
+}
+
 function chooseGame(mode: GameMode): void {
-  contentView = "game";
-  try { localStorage.setItem("interlude.gameMode", mode); gameMode = mode; }
-  catch (error: unknown) { lastStorageError = "Your game preference couldn’t be saved."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); render(); return; }
-  if (mode === "auto") { nextRound(); return; }
+  if (mode !== "auto" && round?.kind === mode) { gameMode = mode; saveActivity(mode); if (lastStorageError) feedback(lastStorageError); return; }
   try {
-    const saved: RoundState | null = readSavedRound(mode);
-    if (saved !== null && !saved.solved) {
-      generation += 1; if (mismatchTimer) clearTimeout(mismatchTimer); revealed = []; selected = null; round = saved; save(); render();
-    } else nextRound();
-  } catch (error: unknown) { lastStorageError = "That saved puzzle couldn’t be opened. Choose Next to start a fresh one."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); render(); }
+    const saved: RoundState | null = mode === "auto" ? null : readSavedRound(mode);
+    gameMode = mode;
+    generation += 1;
+    if (mismatchTimer) clearTimeout(mismatchTimer);
+    revealed = []; selected = null;
+    if (saved !== null) { round = saved; save(); } else createRound();
+    saveActivity(mode);
+    render();
+  } catch (error: unknown) {
+    const detail: string = error instanceof Error ? error.message : "The saved activity is invalid.";
+    native({ action: "error", detail });
+    const recovery: HTMLElement = element("main", "theme-recovery", "");
+    recovery.append(element("h1", "title", "That saved activity couldn’t open."), element("p", "description", "Start a fresh one to replace its saved round. Your other games and streak will stay."), button(mode === "auto" ? "Start a fresh game" : `Start fresh ${gameNames[mode]}`, "next", (): void => {
+      root.classList.remove("recovering");
+      gameMode = mode; createRound(); saveActivity(mode); render();
+    }), button("Back to current activity", "back", (): void => { root.classList.remove("recovering"); render(); }));
+    root.classList.add("recovering"); root.replaceChildren(recovery);
+  }
+}
+
+function activityNavigation(): HTMLElement {
+  const nav: HTMLElement = element("nav", "activity-nav", "");
+  nav.setAttribute("aria-label", "Activities");
+  for (const [kind, name] of [["quiz", "Quiz"], ["math", "Mental Math"], ["sudoku", "Sudoku"]] as const) {
+    const active: boolean = round?.kind === kind;
+    const tab: HTMLButtonElement = button(name, `activity-tab${active ? " active" : ""}`, (): void => chooseGame(kind));
+    tab.setAttribute("aria-current", active ? "page" : "false");
+    tab.dataset.activity = kind;
+    nav.append(tab);
+  }
+  return nav;
 }
 
 function showGames(): void {
   const sheet: HTMLDialogElement = openSheet("Play something");
   const choices: HTMLElement = element("div", "game-list", "");
-  choices.append(button("Learn a weird thing", "game-option", (): void => { sheet.close(); if (fact) { contentView = "fact"; render(); } else nextFact(); }));
   for (const mode of ["auto", ...gameKinds] as const) {
     const control: HTMLButtonElement = button(mode === "auto" ? "Surprise me" : gameNames[mode], "game-option", (): void => { sheet.close(); chooseGame(mode); });
     control.setAttribute("aria-pressed", String(gameMode === mode));
@@ -670,7 +715,7 @@ function render(): void {
   settings.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="9" cy="18" r="2" fill="var(--bg)"/></svg>';
   const back: HTMLButtonElement = button("Codex ↗", "back", (): void => native({ action: "dismiss" }));
   back.setAttribute("aria-label", "Back to Codex");
-  actions.append(streakButton, settings, back);
+  actions.append(streakButton, button("Hide video", "video-toggle", (): void => native({ action: "toggle-video" })), settings, back);
   header.append(brand, actions);
   root.append(header);
   const strip: HTMLElement = element("div", "work-strip", "");
@@ -681,23 +726,25 @@ function render(): void {
   strip.append(status, element("p", "estimate", estimateText()));
   root.append(strip);
   const main: HTMLElement = element("main", "main", "");
-  const titles: Record<GameKind, string> = { sequence: "Find the next number.", memory: "Find the pairs.", lights: "Turn every light off.", sudoku: "Fill the little grid.", math: "A little mental maths.", pairs: `Make ${round.pairs?.target ?? "the target"}.`, thought: "A strange question." };
-  const descriptions: Record<GameKind, string> = { sequence: "Spot the pattern.", memory: "Flip two tiles. Match the shapes.", lights: "A tap flips its tile and the four beside it.", sudoku: "Use 1–4 in each row, column, and box.", math: "Think it through. Choose an answer.", pairs: "Two numbers. One target.", thought: "No single right answer. Go somewhere unexpected." };
+  const titles: Record<GameKind, string> = { quiz: round.quiz ? questionForRound(round.quiz).title : "Take a guess.", sequence: "Find the next number.", memory: "Find the pairs.", lights: "Turn every light off.", sudoku: "Fill the little grid.", math: "A little mental maths.", pairs: `Make ${round.pairs?.target ?? "the target"}.`, thought: "A strange question." };
+  const descriptions: Record<GameKind, string> = { quiz: round.quiz ? questionForRound(round.quiz).setup : "", sequence: "Spot the pattern.", memory: "Flip two tiles. Match the shapes.", lights: "A tap flips its tile and the four beside it.", sudoku: "Use 1–4 in each row, column, and box.", math: "Think it through. Choose an answer.", pairs: "Two numbers. One target.", thought: "No single right answer. Go somewhere unexpected." };
   const intro: HTMLElement = element("div", "game-intro", "");
-  intro.append(element("span", "eyebrow game-kind", gameNames[round.kind]), element("h1", "title", round.solved ? round.kind === "thought" ? "Keep that thought." : "Nicely done." : titles[round.kind]));
-  intro.append(element("p", "description", round.solved ? streakError !== null ? "Complete. Your streak needs a retry." : streak !== null && streakSummary(streak, localDay(new Date())).current > 0 ? `${streakSummary(streak, localDay(new Date())).current} day streak. A little every day.` : "One small moment, well spent." : descriptions[round.kind]));
-  if (contentView === "fact") intro.replaceChildren(element("span", "eyebrow", "Learn a weird thing today"));
+  intro.append(element("span", "eyebrow game-kind", gameNames[round.kind]), element("h1", "title", round.solved && round.kind !== "quiz" ? round.kind === "thought" ? "Keep that thought." : "Nicely done." : titles[round.kind]));
+  intro.append(element("p", "description", round.solved && round.kind !== "quiz" ? streakError !== null ? "Complete. Your streak needs a retry." : streak !== null && streakSummary(streak, localDay(new Date())).current > 0 ? `${streakSummary(streak, localDay(new Date())).current} day streak. A little every day.` : "One small moment, well spent." : descriptions[round.kind]));
+  intro.append(button(round.kind === "quiz" ? "Skip question →" : "Next →", "skip activity-next", nextRound));
   main.append(intro);
   const board: HTMLElement = element("section", `board ${round.kind}-board`, "");
-  if (contentView === "fact") { board.className = "board fact-board"; main.classList.add("fact-main"); }
-  board.setAttribute("aria-label", contentView === "fact" ? "Learn a weird thing today" : round.solved ? "Puzzle completed" : titles[round.kind]);
+  board.setAttribute("aria-label", round.solved && round.kind !== "quiz" ? "Puzzle completed" : titles[round.kind]);
   const message: HTMLElement = element("p", "feedback", "");
   message.id = "feedback";
   message.setAttribute("role", "status");
   main.append(board, message, readyPrompt());
   root.append(main);
-  if (contentView === "fact") {
-    renderFact(board);
+  if (round.kind === "quiz") {
+    main.classList.add("quiz-main");
+    intro.remove();
+    board.append(intro);
+    renderQuiz(board);
   } else if (round.kind === "thought") {
     renderThought(board);
   } else if (round.solved) {
@@ -716,30 +763,23 @@ function render(): void {
     if (round.kind === "math") renderMath(board);
     if (round.kind === "pairs") renderPairs(board);
   }
-  if (lastStorageError) {
-    if (contentView === "fact") message.append(element("span", "feedback", lastStorageError));
-    else feedback(lastStorageError);
-  }
-  const footer: HTMLElement = element("footer", "footer", "");
-  const reassurance: HTMLElement = element("p", `return-note${lastStorageError || streakError ? " save-error" : ""}`, lastStorageError ?? streakError ?? (contentView === "game" ? "Saved" : ""));
-  footer.append(button("Games", "games-button", showGames), reassurance, button(contentView === "fact" ? "Another fact →" : "Next →", "skip", contentView === "fact" ? nextFact : nextRound));
-  root.append(footer);
+  if (lastStorageError) feedback(lastStorageError);
+  root.append(activityNavigation());
   syncWorkState();
   syncFullscreen();
+  syncVideoToggle();
   syncStreak();
   restoreFocus(focus);
 }
 
 nativeWindow.interlude = { update(value: unknown): void {
   const next: GameUpdate = validateUpdate(value);
-  const newTurn: boolean = context.session !== next.context.session || context.turn !== next.context.turn;
   context = next.context;
   completionNotice = next.notice;
   pendingCount = next.pendingCount;
   if (!round) {
     openRound();
-  } else if (newTurn && context.state === "working" && ((contentView === "fact" && !factRevealed) || (contentView === "game" && round.solved))) {
-    nextFact();
+
   } else if (round) {
     syncWorkState();
   }
@@ -748,20 +788,20 @@ setDisplayMode(mode: "single" | "companion"): void {
   if (mode !== "single" && mode !== "companion") throw new Error("The display mode is invalid.");
   displayMode = mode;
   syncWorkState();
-} };
+}, setVideoVisible(visible: boolean): void { videoVisible = visible; syncVideoToggle(); } };
 
 document.addEventListener("keydown", (event: KeyboardEvent): void => {
   if (event.target instanceof HTMLSelectElement) return;
   const sheet: HTMLDialogElement | null = document.querySelector<HTMLDialogElement>("dialog[open]");
   if (sheet) { if (event.key === "Escape") { event.preventDefault(); sheet.close(); } return; }
   if (event.key === "Escape") { event.preventDefault(); native({ action: "escape" }); return; }
-  if (contentView === "game" && round?.kind === "sudoku" && !round.solved && /^[1-4]$/.test(event.key)) { event.preventDefault(); enterSudoku(Number(event.key)); }
-  if (contentView === "game" && round?.kind === "sudoku" && !round.solved && ["Backspace", "Delete", "0"].includes(event.key)) { event.preventDefault(); enterSudoku(0); }
+  if (round?.kind === "sudoku" && !round.solved && /^[1-4]$/.test(event.key)) { event.preventDefault(); enterSudoku(Number(event.key)); }
+  if (round?.kind === "sudoku" && !round.solved && ["Backspace", "Delete", "0"].includes(event.key)) { event.preventDefault(); enterSudoku(0); }
 });
 window.addEventListener("error", (event: ErrorEvent): void => { native({ action: "error", detail: event.message }); root.replaceChildren(element("main", "fatal-error", "This puzzle couldn’t load. Return to Codex and reopen Anti Brain Rot."), button("Back to Codex", "back", (): void => native({ action: "dismiss" }))); });
 window.addEventListener("focus", syncStreak);
 restoreStreak();
 if (restoreTheme() === "ready") {
   restoreColorMode();
-  native({ action: "ready" });
+  restoreQuizDeck();
 }
