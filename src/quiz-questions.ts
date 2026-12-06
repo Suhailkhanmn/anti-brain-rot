@@ -1,5 +1,7 @@
 import type { QuizQuestion } from "./quiz";
 
+export const openingQuizQuestionId: string = "irreconcilable-weather-conditions";
+
 /** Original questions approved in the question-bank chat, with a source for each reveal. */
 export const quizQuestions: readonly QuizQuestion[] = [
   {
@@ -21,7 +23,7 @@ export const quizQuestions: readonly QuizQuestion[] = [
   },
   {
     "id": "irreconcilable-weather-conditions",
-    "title": "Irreconcilable weather conditions",
+    "title": "Two frogs got divorced.",
     "setup": "In 2019, a group in Bhopal arranged a symbolic divorce for two frogs. What relationship problem required this intervention?",
     "choices": [
       "The groom was still active on Shaadi.com",

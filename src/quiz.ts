@@ -1,4 +1,4 @@
-import { quizQuestions } from "./quiz-questions";
+import { openingQuizQuestionId, quizQuestions } from "./quiz-questions";
 
 export type ChoiceIndex = 0 | 1 | 2 | 3;
 export type QuizQuestion = { readonly id: string; readonly title: string; readonly setup: string; readonly choices: readonly [string, string, string, string]; readonly answer: ChoiceIndex; readonly explanation: string; readonly source: { readonly title: string; readonly url: string } };
@@ -37,7 +37,7 @@ export function drawQuiz(deck: QuizDeck, random: number): QuizDraw {
   const ids: readonly string[] = quizQuestions.map((question: QuizQuestion): string => question.id);
   const remaining: readonly string[] = deck.pending.length === 0 ? ids : deck.pending;
   const available: readonly string[] = deck.pending.length === 0 ? remaining.filter((id: string): boolean => id !== deck.last) : remaining;
-  const questionId: string = available[Math.floor(random * available.length)]!;
+  const questionId: string = deck.last === null && deck.pending.length === 0 ? openingQuizQuestionId : available[Math.floor(random * available.length)]!;
   return { round: { questionId, selected: null }, deck: { version: 1, pending: remaining.filter((id: string): boolean => id !== questionId), last: questionId } };
 }
 

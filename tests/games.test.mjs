@@ -4,7 +4,7 @@ import { countSudokuSolutions, gameForEstimate, makeLights, makeMath, makePairs,
 import { parseStreak, recordDay, streakSummary } from "../dist/streaks.mjs";
 import { thoughtQuestions, makeThought } from "../dist/thoughts.mjs";
 import { answerQuiz, drawQuiz, parseQuizDeck, parseQuizRound } from "../dist/quiz.mjs";
-import { quizQuestions } from "../dist/quiz-questions.mjs";
+import { openingQuizQuestionId, quizQuestions } from "../dist/quiz-questions.mjs";
 
 test("approximate work duration chooses a suitable puzzle", () => {
   for (const duration of [null,5,24,25,59,60,119,120,14400]) {
@@ -92,6 +92,12 @@ test("quiz bank has four distinct answers and a source for every reveal", () => 
 });
 
 test("quiz deck resumes across reloads without repeating a question within a deck", () => {
+  assert.ok(quizQuestions.some(question => question.id === openingQuizQuestionId));
+  for (const random of [0, .5, .999999]) {
+    const opening = drawQuiz(parseQuizDeck(null), random);
+    assert.equal(opening.round.questionId, openingQuizQuestionId);
+    assert.equal(opening.deck.pending.length, quizQuestions.length - 1);
+  }
   let deck = parseQuizDeck(null);
   let previous = null;
   for (let cycle = 0; cycle < 3; cycle++) {

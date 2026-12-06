@@ -467,10 +467,10 @@ func runEstimate() throws {
                     if appliedCompanionID != placement.target.id {
                         if appliedCompanionID == nil { singleScreenFrame = window.frame }
                         window.setFrameAutosaveName("")
-                        window.minSize = NSSize(width: min(minimumWindowWidth, placement.target.usableFrame.width), height: min(660, placement.target.usableFrame.height))
-                        window.setFrame(placement.target.usableFrame, display: true)
                         appliedCompanionID = placement.target.id
                     }
+                    window.minSize = NSSize(width: min(minimumWindowWidth, placement.target.usableFrame.width), height: min(660, placement.target.usableFrame.height))
+                    if window.frame != placement.target.usableFrame { window.setFrame(placement.target.usableFrame, display: true) }
                     if window.isMiniaturized { window.deminiaturize(nil) }
                     window.orderFrontRegardless()
                 } else {
