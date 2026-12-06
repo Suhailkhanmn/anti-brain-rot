@@ -81,6 +81,10 @@ struct WindowPresentation {
 
     mutating func failedToExitFullscreen() { phase = .fullscreen }
 
+    mutating func retryFullscreenEntry() -> [WindowEffect] { phase = .windowed; return reconcile() }
+
+    mutating func retryFullscreenExit() -> [WindowEffect] { phase = .fullscreen; return reconcile() }
+
     private mutating func reconcile() -> [WindowEffect] {
         switch phase {
         case .entering, .exiting: return []

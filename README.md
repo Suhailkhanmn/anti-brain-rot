@@ -2,6 +2,8 @@
 
 A little play while Codex works. Minimal brain games open during work, then show a ready prompt so you can choose when to switch back.
 
+Before switching away from Codex, a small prompt offers **Continue to app** or **Stay in Codex**. It opens the app automatically after five seconds without taking keyboard focus during the countdown. Choosing Stay applies to the current work, including tool calls and resumes; the next submitted task gets a fresh choice. Tasks that finish or are cancelled before the countdown ends never open the app. Attention pauses the invitation and gives a fresh five-second choice when work resumes. An already-visible game continues without another prompt.
+
 - Start with **Quiz**: 20 original questions from the approved question bank, with funny setups, four playful answer choices, and a sourced factual reveal. An answer completes the quiz for your daily streak, whether you guessed right or wrong. Each deck uses every question before repeating.
 - Bottom navigation puts **Quiz**, **Mental Math**, and **Sudoku** one tap away. Each activity keeps its saved progress and answer reveal when you switch. Other games remain under Settings → More games.
 - A daily streak and personal best, saved locally. Answer a quiz, finish a puzzle, or explicitly complete a reflection to count a day; repeats on the same day do not inflate it.
@@ -9,7 +11,7 @@ A little play while Codex works. Minimal brain games open during work, then show
 - Automatic game selection follows Codex’s approximate work duration, avoids immediate repeats, and preserves the round you are solving. You can also choose a game yourself.
 - Unfinished puzzles stay on your Mac.
 - Puzzles stay local. A separate Subway Surfers video starts unmuted at 100% player volume, plays at 2× speed, and loops through YouTube’s privacy-enhanced player. It requires an internet connection.
-- On one display, a native full-screen view split equally between puzzle and video. On multiple displays, a companion window fills the other display’s usable area while Codex keeps keyboard focus. Every submitted follow-up reopens the companion and resumes video; unfinished reading and puzzles stay intact.
+- On one display, a native full-screen view split equally between puzzle and video. On multiple displays, a companion window fills the other display’s usable area while Codex keeps keyboard focus. Submitted follow-ups offer to reopen a hidden companion; unfinished reading and puzzles stay intact.
 - All 19 built-in VS Code color palettes, a saved **Theme** picker, **System** appearance, and a separate **Quiet colors** preference.
 
 [Design principles and source review](docs/attention-friendly-design.md).
@@ -44,4 +46,4 @@ npm run test:installed
 npm run verify:installed
 ```
 
-The last two checks require the installed Mac app. `npm run test:codex` additionally uses the signed-in Codex runtime for a temporary real task, checking automatic start, tool attention, resume, and completion. It leaves the game open with its ready prompt, without changing puzzle progress. The build produces `dist/Anti-Brain-Rot.zip` with an ad hoc signed local application; this is not an Apple-notarized public installer.
+The last two checks require the installed Mac app. `npm run test:codex` additionally uses the signed-in Codex runtime for a temporary real task, checking the five-second opening choice, tool attention, resume, and completion. Start with the game hidden so the opening choice can be exercised. It leaves the game open with its ready prompt, without changing puzzle progress. The build produces `dist/Anti-Brain-Rot.zip` with an ad hoc signed local application; this is not an Apple-notarized public installer.

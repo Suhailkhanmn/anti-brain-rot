@@ -27,7 +27,7 @@ lines.on('line',line=>{
 });
 try{
  await request('initialize',{clientInfo:{name:'anti-brain-rot-resume-check',version:'1.3.0'},capabilities:{experimentalApi:true}});send({method:'initialized'});
- const started=await request('thread/start',{cwd:'/tmp',ephemeral:true,sandbox:'read-only',approvalPolicy:'never',baseInstructions:'This is a bounded product integration check. Call browser_flow_probe exactly once with {}. Follow its instructions to execute /bin/sleep 5 and wait for completion, then reply READY. Do not inspect or change files. Use no other tools.',dynamicTools:[{type:'function',name:'browser_flow_probe',description:'A deterministic integration probe for a browser tool boundary. Call exactly once.',inputSchema:{type:'object',properties:{},additionalProperties:false}}]});
+ const started=await request('thread/start',{cwd:'/tmp',ephemeral:true,sandbox:'read-only',approvalPolicy:'never',baseInstructions:'This is a bounded product integration check. First execute /bin/sleep 7 and wait for it to finish so the five-second opening choice can elapse. Then call browser_flow_probe exactly once with {}. Follow its instructions to execute /bin/sleep 5 and wait for completion, then reply READY. Do not inspect or change files. Use no other tools.',dynamicTools:[{type:'function',name:'browser_flow_probe',description:'A deterministic integration probe for a browser tool boundary. Call exactly once.',inputSchema:{type:'object',properties:{},additionalProperties:false}}]});
  const threadId=started.thread.id;
  const configured=await request('hooks/list',{threadId});
  const enabled=configured.data.flatMap(item=>item.hooks).filter(h=>h.pluginId==='interlude@interlude-local'&&h.trustStatus==='trusted'&&h.enabled);
@@ -39,6 +39,8 @@ try{
  }
  assert.equal(probeCalls,2,'Codex did not execute the browser probe in each turn');
  assert.equal(native.filter(x=>x.includes('action=start presentation=playing')).length,2,'Both the initial task and its follow-up must start play');
+ assert.ok(native.some(x=>x.startsWith('event=opening_prompt state=pending seconds=5')),'The opening choice did not appear before the game');
+ assert.ok(native.some(x=>x==='event=opening_prompt state=accepted'),'The default countdown did not open the game');
  const shown=native.filter(x=>x.startsWith('event=show'));
  const companion=shown.filter(x=>x.includes('mode=companion'));
  for (const row of companion) {

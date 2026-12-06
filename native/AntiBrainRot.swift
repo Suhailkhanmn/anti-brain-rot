@@ -29,6 +29,8 @@ enum AntiBrainRotError: Error, CustomStringConvertible {
     }
 }
 
+enum FullscreenFailure: String { case enter, exit }
+
 func validatedIdentifier(_ value: String, _ field: String) throws -> String {
     guard !value.isEmpty, value.count < 200, value.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "-_:".unicodeScalars.contains($0) }) else {
         throw AntiBrainRotError.invalidInput(field)
@@ -101,6 +103,12 @@ func runEstimate() throws {
     private var presentation: WindowPresentation = WindowPresentation(prefersFullscreen: true)
     private var statusItem: NSStatusItem?
     private var work: WorkLedger = WorkLedger()
+    private var opening: OpeningGate = OpeningGate()
+    private var openingPrompt: OpeningPrompt?
+    private var openingTimer: Timer?
+    private var fullscreenFailure: FullscreenFailure?
+    private var fullscreenFailureTimer: Timer?
+    private var fullscreenRetryCount: Int = 0
     private var context: WorkContext? { work.current }
     private var host: NSRunningApplication?
     private var ready: Bool = false
@@ -137,12 +145,14 @@ func runEstimate() throws {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        closeOpeningPrompt()
+        clearFullscreenFailure()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     @objc private func hostTerminated(_ notification: Notification) {
         guard let app: NSRunningApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-        if app.bundleIdentifier == codexBundleID { work.clear(); finish(false) }
+        if app.bundleIdentifier == codexBundleID { opening.clear(); closeOpeningPrompt(); work.clear(); finish(false) }
     }
 
     @objc private func hostActivated(_ notification: Notification) {
@@ -199,10 +209,11 @@ func runEstimate() throws {
         paused.toggle()
         UserDefaults.standard.set(paused, forKey: "interlude.paused")
         statusItem?.menu?.item(withTag: 1)?.title = paused ? "Resume automatic games" : "Pause automatic games"
-        if paused { work.clear(); hide(true) }
+        if paused { opening.clear(); closeOpeningPrompt(); work.clear(); hide(true) }
     }
 
     @objc private func quitApp() {
+        closeOpeningPrompt()
         hide(true)
         NSApp.terminate(nil)
     }
@@ -210,6 +221,8 @@ func runEstimate() throws {
     @objc private func showCurrent() {
         guard !paused, context != nil else { return }
         guard work.present() == .open else { return }
+        opening.presentManually()
+        closeOpeningPrompt()
         do { try show(); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) } catch { report(error) }
     }
 
@@ -238,21 +251,77 @@ func runEstimate() throws {
             change = work.resume(session, turn)
         default: throw AntiBrainRotError.invalidInput("unknown action")
         }
+        if action == "start" && change != .none {
+            let surface: OpeningSurface = window?.isVisible == true && window?.isOnActiveSpace == true && presentation.intent == .visible && (presentation.displayMode == .companion || NSApp.isActive) ? .visible : .hidden
+            opening.register(OpeningTask(session: session, turn: turn), surface)
+        }
+        opening.synchronize(work.tasks, work.presentation)
+        if work.presentation != .playing { closeOpeningPrompt() }
         logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         switch change {
-        case .open: try show()
+        case .open: try requestAutomaticOpening()
         case .refresh:
-            if action == "start" && work.presentation == .playing { try show() }
-            else { updateWeb() }
+            if action == "start" && work.presentation == .playing { try requestAutomaticOpening() }
+            else { if openingTimer != nil { try requestAutomaticOpening() }; updateWeb() }
         case .hide:
-            if action == "wait" && presentation.displayMode == .companion {
+            if presentation.intent != .visible { updateWeb() }
+            else if action == "wait" && presentation.displayMode == .companion {
                 video?.suspend()
                 updateWeb()
                 focusHost()
             } else { hide(action != "cancel") }
         case .none: break
         }
-        if action == "start" && change != .none && work.presentation == .playing && videoVisible { video?.beginWork() }
+        if action == "start" && change != .none && work.presentation == .playing && openingTimer == nil && presentation.intent == .visible && videoVisible { video?.beginWork() }
+    }
+
+    private func requestAutomaticOpening() throws {
+        switch opening.request(work.tasks, work.presentation, ProcessInfo.processInfo.systemUptime) {
+        case .none: closeOpeningPrompt()
+        case .showGame:
+            let countdownFinished: Bool = openingTimer != nil
+            if countdownFinished { logger.notice("event=opening_prompt state=accepted") }
+            closeOpeningPrompt()
+            try show()
+            if countdownFinished && videoVisible { video?.beginWork() }
+        case .countdown(let seconds):
+            if openingTimer == nil {
+                let display: DisplayPlacement = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID)
+                guard let screen: NSScreen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.hostID }) else { throw DisplayLayoutError.noDisplays }
+                openingPrompt = OpeningPrompt(onContinue: { [weak self] in self?.continueOpening() }, onStay: { [weak self] in self?.stayInCodex() })
+                openingPrompt?.show(seconds, screen.visibleFrame)
+                logger.notice("event=opening_prompt state=pending seconds=5 host_focused=\(self.host?.isActive == true)")
+                let timer: Timer = Timer(timeInterval: 0.1, target: self, selector: #selector(openingTick), userInfo: nil, repeats: true)
+                openingTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            } else { openingPrompt?.updateCountdown(seconds) }
+        }
+    }
+
+    private func closeOpeningPrompt() {
+        openingTimer?.invalidate()
+        openingTimer = nil
+        openingPrompt?.close()
+        openingPrompt = nil
+    }
+
+    @objc private func openingTick() {
+        do { try requestAutomaticOpening() } catch { closeOpeningPrompt(); report(error) }
+    }
+
+    private func continueOpening() {
+        guard openingTimer != nil, work.presentation == .playing else { return }
+        opening.admit()
+        logger.notice("event=opening_choice choice=continue")
+        do { try requestAutomaticOpening() } catch { closeOpeningPrompt(); report(error) }
+    }
+
+    private func stayInCodex() {
+        guard openingTimer != nil else { return }
+        opening.stay()
+        work.dismiss()
+        closeOpeningPrompt()
+        logger.notice("event=opening_choice choice=stay")
     }
 
     private func show() throws {
@@ -396,7 +465,7 @@ func runEstimate() throws {
     private func returnFromGame() {
         work.acknowledgeAllCompletions()
         if presentation.displayMode == .companion { updateWeb(); focusHost() }
-        else { work.dismiss(); hide(true) }
+        else { opening.stay(); work.dismiss(); hide(true) }
     }
 
     private func syncFullscreen() {
@@ -410,33 +479,71 @@ func runEstimate() throws {
 
     func windowWillEnterFullScreen(_ notification: Notification) { logger.notice("event=fullscreen state=entering"); presentation.willEnterFullscreen() }
     func windowDidEnterFullScreen(_ notification: Notification) {
+        clearFullscreenFailure()
+        fullscreenRetryCount = 0
         logger.notice("event=fullscreen state=entered")
         syncFullscreen()
         apply(presentation.didEnterFullscreen())
     }
     func windowWillExitFullScreen(_ notification: Notification) { logger.notice("event=fullscreen state=exiting"); presentation.willExitFullscreen(); syncFullscreen() }
     func windowDidExitFullScreen(_ notification: Notification) {
+        clearFullscreenFailure()
+        fullscreenRetryCount = 0
         logger.notice("event=fullscreen state=exited")
         let effects: [WindowEffect] = presentation.didExitFullscreen()
         syncFullscreen()
         DispatchQueue.main.async { [weak self] in self?.apply(effects) }
     }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
-        presentation.failedToEnterFullscreen()
-        syncFullscreen()
-        logger.error("event=fullscreen_failed operation=enter")
-        let alert: NSAlert = NSAlert()
-        alert.messageText = "Full screen couldn’t open."
-        alert.informativeText = "Try the Full screen button again. Your puzzle is saved."
-        alert.runModal()
+        guard window === self.window else { return }
+        deferFullscreenFailure(.enter)
     }
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
-        presentation.failedToExitFullscreen()
+        guard window === self.window else { return }
+        deferFullscreenFailure(.exit)
+    }
+
+    /** AppKit can report failure immediately before its completion notification; a modal alert must not reenter that transition. */
+    private func deferFullscreenFailure(_ failure: FullscreenFailure) {
+        clearFullscreenFailure()
+        fullscreenFailure = failure
+        logger.warning("event=fullscreen_transition warning=reported_failure operation=\(failure.rawValue, privacy: .public)")
+        let timer: Timer = Timer(timeInterval: 1, target: self, selector: #selector(confirmFullscreenFailure), userInfo: nil, repeats: false)
+        fullscreenFailureTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func clearFullscreenFailure() {
+        fullscreenFailureTimer?.invalidate()
+        fullscreenFailureTimer = nil
+        fullscreenFailure = nil
+    }
+
+    @objc private func confirmFullscreenFailure() {
+        guard let failure: FullscreenFailure = fullscreenFailure else { return }
+        clearFullscreenFailure()
+        let isFullscreen: Bool = window?.styleMask.contains(.fullScreen) == true
+        if (failure == .enter && isFullscreen) || (failure == .exit && !isFullscreen) {
+            fullscreenRetryCount = 0
+            logger.notice("event=fullscreen state=reconciled operation=\(failure.rawValue, privacy: .public)")
+            syncFullscreen()
+            apply(failure == .enter ? presentation.didEnterFullscreen() : presentation.didExitFullscreen())
+            return
+        }
+        if fullscreenRetryCount < 2 {
+            fullscreenRetryCount += 1
+            logger.warning("event=fullscreen_retry operation=\(failure.rawValue, privacy: .public) attempt=\(self.fullscreenRetryCount)")
+            apply(failure == .enter ? presentation.retryFullscreenEntry() : presentation.retryFullscreenExit())
+            return
+        }
+        fullscreenRetryCount = 0
+        if failure == .enter { presentation.failedToEnterFullscreen() }
+        else { presentation.failedToExitFullscreen() }
         syncFullscreen()
-        logger.error("event=fullscreen_failed operation=exit")
+        logger.error("event=fullscreen_failed operation=\(failure.rawValue, privacy: .public)")
         let alert: NSAlert = NSAlert()
-        alert.messageText = "Full screen couldn’t close."
-        alert.informativeText = "Use the green window button to leave full screen, then switch back to Codex. Your puzzle is saved."
+        alert.messageText = failure == .enter ? "Full screen couldn’t open." : "Full screen couldn’t close."
+        alert.informativeText = failure == .enter ? "Try the Full screen button again. Your puzzle is saved." : "Use the green window button to leave full screen, then switch back to Codex. Your puzzle is saved."
         alert.runModal()
     }
     func windowDidMiniaturize(_ notification: Notification) { video?.suspend() }
@@ -448,6 +555,7 @@ func runEstimate() throws {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        opening.stay()
         work.acknowledgeAllCompletions()
         work.dismiss()
         hide(true)
@@ -474,7 +582,7 @@ func runEstimate() throws {
         case "toggle-video": toggleVideo()
         case "escape":
             if presentation.phase != .windowed { apply(presentation.toggleFullscreen()); syncFullscreen() }
-            else { work.acknowledgeAllCompletions(); work.dismiss(); hide(true) }
+            else { opening.stay(); work.acknowledgeAllCompletions(); work.dismiss(); hide(true) }
         case "error": logger.error("event=game_error detail=\(body["detail"] ?? "Unknown game error", privacy: .private)")
         default: report(AntiBrainRotError.invalidInput("game action"))
         }
@@ -492,6 +600,7 @@ func runEstimate() throws {
     }
 
     private func report(_ error: Error) {
+        closeOpeningPrompt()
         logger.error("event=interlude_error detail=\(String(describing: error), privacy: .private)")
         hide(true)
         let alert: NSAlert = NSAlert()
