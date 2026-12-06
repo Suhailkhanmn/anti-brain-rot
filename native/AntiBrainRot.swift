@@ -31,6 +31,13 @@ enum AntiBrainRotError: Error, CustomStringConvertible {
 
 enum FullscreenFailure: String { case enter, exit }
 
+struct WorkSnapshot: Codable {
+    let version: Int
+    let hostProcessID: Int32
+    let work: WorkLedger
+    let opening: OpeningGate
+}
+
 func validatedIdentifier(_ value: String, _ field: String) throws -> String {
     guard !value.isEmpty, value.count < 200, value.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "-_:".unicodeScalars.contains($0) }) else {
         throw AntiBrainRotError.invalidInput(field)
@@ -122,6 +129,7 @@ func runEstimate() throws {
         videoVisible = UserDefaults.standard.object(forKey: "interlude.videoVisible") == nil || UserDefaults.standard.bool(forKey: "interlude.videoVisible")
         let preference: Any? = UserDefaults.standard.object(forKey: "interlude.fullscreen")
         presentation = WindowPresentation(prefersFullscreen: preference == nil || UserDefaults.standard.bool(forKey: "interlude.fullscreen"))
+        do { try restoreWork() } catch { report(error) }
         configureMenu()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostTerminated(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -145,6 +153,7 @@ func runEstimate() throws {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        persistWork()
         closeOpeningPrompt()
         clearFullscreenFailure()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -152,7 +161,7 @@ func runEstimate() throws {
 
     @objc private func hostTerminated(_ notification: Notification) {
         guard let app: NSRunningApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-        if app.bundleIdentifier == codexBundleID { opening.clear(); closeOpeningPrompt(); work.clear(); finish(false) }
+        if app.bundleIdentifier == codexBundleID { opening.clear(); closeOpeningPrompt(); work.clear(); persistWork(); finish(false) }
     }
 
     @objc private func hostActivated(_ notification: Notification) {
@@ -209,7 +218,7 @@ func runEstimate() throws {
         paused.toggle()
         UserDefaults.standard.set(paused, forKey: "interlude.paused")
         statusItem?.menu?.item(withTag: 1)?.title = paused ? "Resume automatic games" : "Pause automatic games"
-        if paused { opening.clear(); closeOpeningPrompt(); work.clear(); hide(true) }
+        if paused { opening.clear(); closeOpeningPrompt(); work.clear(); persistWork(); hide(true) }
     }
 
     @objc private func quitApp() {
@@ -222,6 +231,7 @@ func runEstimate() throws {
         guard !paused, context != nil else { return }
         guard work.present() == .open else { return }
         opening.presentManually()
+        persistWork()
         closeOpeningPrompt()
         do { try show(); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) } catch { report(error) }
     }
@@ -256,8 +266,9 @@ func runEstimate() throws {
             opening.register(OpeningTask(session: session, turn: turn), surface)
         }
         opening.synchronize(work.tasks, work.presentation)
+        persistWork()
         if work.presentation != .playing { closeOpeningPrompt() }
-        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
+        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) ready_notices=\(self.work.update?.pendingCount ?? 0) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         switch change {
         case .open: try requestAutomaticOpening()
         case .refresh:
@@ -282,6 +293,7 @@ func runEstimate() throws {
             let countdownFinished: Bool = openingTimer != nil
             if countdownFinished { logger.notice("event=opening_prompt state=accepted") }
             closeOpeningPrompt()
+            persistWork()
             try show()
             if countdownFinished && videoVisible { video?.beginWork() }
         case .countdown(let seconds):
@@ -320,6 +332,7 @@ func runEstimate() throws {
         guard openingTimer != nil else { return }
         opening.stay()
         work.dismiss()
+        persistWork()
         closeOpeningPrompt()
         logger.notice("event=opening_choice choice=stay")
     }
@@ -335,6 +348,32 @@ func runEstimate() throws {
         let actualDisplay: UInt32 = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         let foregroundAfter: pid_t = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         logger.notice("event=show state=working mode=\(self.presentation.displayMode.rawValue, privacy: .public) target_display=\(self.placement?.target.id ?? 0) actual_display=\(actualDisplay) host_display=\(self.placement?.hostID ?? 0) width=\(Int(window.frame.width)) height=\(Int(window.frame.height)) host_focused=\(self.host?.isActive == true) foreground_before=\(foregroundBefore) foreground_after=\(foregroundAfter)")
+    }
+
+    /** Restore only within the same Codex process; a new host process starts a fresh work ledger. */
+    private func restoreWork() throws {
+        guard !paused, let data: Data = UserDefaults.standard.data(forKey: "interlude.workSnapshot") else { return }
+        let snapshot: WorkSnapshot = try JSONDecoder().decode(WorkSnapshot.self, from: data)
+        guard snapshot.version == 1 else { throw AntiBrainRotError.invalidInput("saved work status version") }
+        guard let app: NSRunningApplication = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first(where: { $0.processIdentifier == snapshot.hostProcessID }) else {
+            UserDefaults.standard.removeObject(forKey: "interlude.workSnapshot")
+            logger.notice("event=work_restored state=expired_host")
+            return
+        }
+        host = app
+        work = snapshot.work
+        opening = snapshot.opening
+        opening.prepareForRelaunch()
+        opening.synchronize(work.tasks, work.presentation)
+        logger.notice("event=work_restored active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count)")
+    }
+
+    private func persistWork() {
+        guard let host else { return }
+        do {
+            let snapshot: WorkSnapshot = WorkSnapshot(version: 1, hostProcessID: host.processIdentifier, work: work, opening: opening)
+            UserDefaults.standard.set(try JSONEncoder().encode(snapshot), forKey: "interlude.workSnapshot")
+        } catch { report(error) }
     }
 
     private func createWindow() throws {
@@ -468,6 +507,7 @@ func runEstimate() throws {
         work.acknowledgeAllCompletions()
         if presentation.displayMode == .companion { updateWeb(); focusHost() }
         else { opening.stay(); work.dismiss(); hide(true) }
+        persistWork()
     }
 
     private func syncFullscreen() {
@@ -560,6 +600,7 @@ func runEstimate() throws {
         opening.stay()
         work.acknowledgeAllCompletions()
         work.dismiss()
+        persistWork()
         hide(true)
         return false
     }
@@ -576,15 +617,17 @@ func runEstimate() throws {
         case "acknowledge-ready":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion acknowledgement")); return }
             work.acknowledgeCompletion(session, turn)
+            persistWork()
             updateWeb()
         case "ready-visible":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion receipt")); return }
+            guard work.tasks.isEmpty, work.update?.notice == CompletionNotice(session: session, turn: turn) else { logger.notice("event=ready_receipt state=stale"); return }
             logger.notice("event=ready_visible session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         case "fullscreen": toggleFullscreen()
         case "toggle-video": toggleVideo()
         case "escape":
             if presentation.phase != .windowed { apply(presentation.toggleFullscreen()); syncFullscreen() }
-            else { opening.stay(); work.acknowledgeAllCompletions(); work.dismiss(); hide(true) }
+            else { opening.stay(); work.acknowledgeAllCompletions(); work.dismiss(); persistWork(); hide(true) }
         case "error": logger.error("event=game_error detail=\(body["detail"] ?? "Unknown game error", privacy: .private)")
         default: report(AntiBrainRotError.invalidInput("game action"))
         }

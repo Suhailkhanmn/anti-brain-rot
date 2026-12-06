@@ -1,16 +1,16 @@
 import Foundation
 
-struct OpeningTask: Hashable {
+struct OpeningTask: Hashable, Codable {
     let session: String
     let turn: String
 }
 
 enum OpeningSurface { case visible, hidden }
-enum OpeningChoice { case undecided, admitted, staying }
+enum OpeningChoice: String, Codable { case undecided, admitted, staying }
 enum OpeningRequest: Equatable { case none, countdown(Int), showGame }
 
 /** A submitted task gets one opening choice; estimates and model resumes never reset it. */
-struct OpeningGate {
+struct OpeningGate: Codable {
     private var choices: [OpeningTask: OpeningChoice] = [:]
     private var countdownTask: OpeningTask?
     private var deadline: TimeInterval?
@@ -55,6 +55,8 @@ struct OpeningGate {
     }
 
     mutating func clear() { choices.removeAll(); resetCountdown() }
+
+    mutating func prepareForRelaunch() { resetCountdown() }
 
     private mutating func resetCountdown() { countdownTask = nil; deadline = nil }
 }

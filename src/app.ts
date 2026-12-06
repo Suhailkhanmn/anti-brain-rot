@@ -359,7 +359,7 @@ function syncWorkState(): void {
   if (!prompt) return;
   const title: HTMLElement | null = prompt.querySelector(".ready-title");
   if (title) title.textContent = pendingCount > 1 ? `${pendingCount} tasks are ready` : finished ? "Codex is ready" : "A task is ready";
-  const show: boolean = readyKey !== null && dismissedReady !== readyKey;
+  const show: boolean = finished && readyKey !== null && dismissedReady !== readyKey;
   prompt.hidden = !show;
   if (show && announcedReady !== readyKey) {
     prompt.classList.add("arrived");
@@ -406,6 +406,7 @@ function validateUpdate(value: unknown): GameUpdate {
   if (typeof input.pendingCount !== "number" || !Number.isInteger(input.pendingCount) || input.pendingCount < 0) throw new Error("The completion count is invalid.");
   if (input.notice !== null && (!input.notice || typeof input.notice !== "object" || typeof input.notice.session !== "string" || typeof input.notice.turn !== "string")) throw new Error("The completion notice is invalid.");
   if ((input.notice === null) !== (input.pendingCount === 0)) throw new Error("The completion notice and count disagree.");
+  if (input.notice !== null && next.state !== "finished") throw new Error("Codex is still working; a ready notice cannot be shown yet.");
   return { context: next, notice: input.notice, pendingCount: input.pendingCount };
 }
 

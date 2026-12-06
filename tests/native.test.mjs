@@ -36,6 +36,10 @@ test("native hook bridge sends start, attention, completion and interruption wit
     assert.equal(reply.continue,undefined);
     if(event==="UserPromptSubmit") assert.match(reply.hookSpecificOutput.additionalContext,/native-check/);
   }
+  for (const event of ["UserPromptSubmit", "Interrupt"]) {
+    const result = spawnSync(binary,["--hook"],{input:JSON.stringify({session_id:"interlude-check",turn_id:"native-cleanup",hook_event_name:event}),encoding:"utf8",timeout:5000});
+    assert.equal(result.status,0,result.stderr);
+  }
 });
 
 test("invalid lifecycle input is rejected with an actionable error", () => {

@@ -6,7 +6,7 @@ enum WorkPhase: String, Codable {
     case finished
 }
 
-enum PlayPresentation: String {
+enum PlayPresentation: String, Codable {
     case idle
     case playing
     case attention
@@ -59,7 +59,7 @@ struct GameUpdate: Encodable {
 }
 
 /** Keeps overlapping Codex turns independent so one completion cannot close another task's game. */
-struct WorkLedger {
+struct WorkLedger: Codable {
     private(set) var tasks: [WorkContext] = []
     private(set) var presentation: PlayPresentation = .idle
     private var completed: WorkContext?
@@ -67,12 +67,16 @@ struct WorkLedger {
 
     var update: GameUpdate? {
         guard let context: WorkContext = current else { return nil }
-        return GameUpdate(context: context, notice: completionNotices.last, pendingCount: completionNotices.count)
+        return GameUpdate(context: context, notice: tasks.isEmpty ? completionNotices.last : nil, pendingCount: tasks.isEmpty ? completionNotices.count : 0)
     }
 
     var current: WorkContext? {
         let active: [WorkContext] = tasks.filter({ $0.state == .working })
-        guard var context: WorkContext = active.last else { return tasks.last ?? completed }
+        guard var context: WorkContext = active.last else {
+            if let task: WorkContext = tasks.last { return task }
+            if let completed { return completed }
+            return completionNotices.last.map({ WorkContext(session: $0.session, turn: $0.turn, seconds: nil, state: .finished) })
+        }
         context.seconds = active.compactMap({ $0.seconds }).max()
         return context
     }
@@ -80,6 +84,8 @@ struct WorkLedger {
 
     mutating func start(_ session: String, _ turn: String) -> PresentationChange {
         if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return .none }
+        completionNotices.removeAll(where: { $0.session == session })
+        if completed?.session == session { completed = nil }
         tasks.removeAll(where: { $0.session == session })
         tasks.append(WorkContext(session: session, turn: turn, seconds: nil, state: .working))
         if (presentation == .ready || presentation == .dismissed) && !needsAttention {
