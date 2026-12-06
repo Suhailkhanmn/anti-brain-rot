@@ -219,6 +219,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 .quiz-main { grid-template-rows: minmax(0, 1fr) minmax(22px, auto) minmax(82px, auto); padding-top: 10px; }
 .quiz-main:has(.ready-prompt[hidden]) { grid-template-rows: minmax(0, 1fr) minmax(22px, auto); }
 .quiz-board { max-width: 600px; gap: 18px; padding-inline: 4px; }
+:root[data-theme="solarized-dark"] .quiz-board { --ink: #ffffff; --muted: #ffffff; color: var(--ink); }
 .quiz-board .game-intro { text-align: left; align-self: stretch; width: 100%; max-width: none; }
 .quiz-board .title { font-size: clamp(25px, 3.5vh, 34px); text-wrap: balance; }
 .quiz-board .description { font-size: 15px; line-height: 1.55; }
