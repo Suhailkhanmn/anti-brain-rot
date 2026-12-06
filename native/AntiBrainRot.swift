@@ -459,7 +459,6 @@ func runEstimate() throws {
                 guard let screen: NSScreen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.hostID }) else { throw DisplayLayoutError.noDisplays }
                 openingPrompt = OpeningPrompt(disclosesVideo: videoVisible && !UserDefaults.standard.bool(forKey: "interlude.videoDisclosureShown"), onContinue: { [weak self] in self?.continueOpening() }, onStay: { [weak self] in self?.stayInCodex() }, onVideoChoice: { [weak self] visible in self?.setVideoPreference(visible) })
                 openingPrompt?.show(seconds, screen.visibleFrame)
-                if videoVisible { UserDefaults.standard.set(true, forKey: "interlude.videoDisclosureShown") }
                 logger.notice("event=opening_prompt state=pending seconds=5 host_focused=\(self.host?.isActive == true)")
                 let timer: Timer = Timer(timeInterval: 0.1, target: self, selector: #selector(openingTick), userInfo: nil, repeats: true)
                 openingTimer = timer
@@ -503,6 +502,7 @@ func runEstimate() throws {
         let effects: [WindowEffect] = placement?.mode == .companion ? presentation.showCompanion() : presentation.show()
         updateWeb()
         apply(effects)
+        if videoVisible { UserDefaults.standard.set(true, forKey: "interlude.videoDisclosureShown") }
         let actualDisplay: UInt32 = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         let foregroundAfter: pid_t = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         logger.notice("event=show state=working mode=\(self.presentation.displayMode.rawValue, privacy: .public) target_display=\(self.placement?.target.id ?? 0) actual_display=\(actualDisplay) host_display=\(self.placement?.hostID ?? 0) width=\(Int(window.frame.width)) height=\(Int(window.frame.height)) host_focused=\(self.host?.isActive == true) foreground_before=\(foregroundBefore) foreground_after=\(foregroundAfter)")

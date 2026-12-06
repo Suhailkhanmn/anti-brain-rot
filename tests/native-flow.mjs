@@ -67,7 +67,8 @@ try {
   assert.ok(!ownEvents().some(record => /^event=(show|opening_prompt|manual_status)\b/.test(record.message) || record.message === "event=focus target=game"), "Untrusted cold launch changed visibility or focus.");
   const session = `native-${runId}`;
   hook("UserPromptSubmit", session, "short");
-  await waitFor(message => message.includes("event=opening_prompt state=pending"), "Five-second invitation was not shown", 5000, 0);
+  const invitation = await waitFor(message => message.includes("event=opening_prompt state=pending") || message === "event=display_routing state=deferred", "Opening decision missing", 5000, 0);
+  assert.notEqual(invitation.message, "event=display_routing state=deferred", "Native walkthrough requires a visible Codex window on the current Space. Bring it into view and hide other companion windows before rerunning; no personal puzzles were changed.");
   hook("Interrupt", session, "short");
   await waitFor(message => message.includes("action=cancel") && message.includes("turn=short"), "Short cancellation was not delivered", 5000, 0);
   assert.ok(!ownEvents().some(record => record.message.startsWith("event=show ")), "Cancelled countdown opened the game.");
@@ -110,7 +111,7 @@ try {
   const finish = await waitFor(message => message.includes("action=finish") && message.includes(`session=${other}`), "Final completion missing", 5000, 0);
   assert.match(finish.message, /active_tasks=0\b/);
   assert.match(finish.message, /status=ready\b/);
-  await waitFor(message => message.startsWith("event=ready_visible") && message.includes(`session=${other}`), "Visible Ready receipt missing", 7000, 0);
+  await waitFor(message => message.startsWith("event=ready_visible") && message.includes(`session=${other}`), "Visible Ready receipt missing; hide overlapping companion/app windows so the isolated puzzle is exposed", 7000, 0);
   await sleep(300);
   assert.ok(!ownEvents().some(record => records.indexOf(record) > records.indexOf(finish) && record.message.startsWith("event=return focus=codex ")), "Completion returned focus automatically.");
   // Clear only this run's prior notices via normal same-chat follow-ups, then cancel them.

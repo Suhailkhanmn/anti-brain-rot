@@ -63,7 +63,7 @@ struct CompanionStatus {
         open.bezelStyle = .rounded
         open.keyEquivalent = "\r"
         content.addArrangedSubview(open)
-        let note: NSTextField = NSTextField(wrappingLabelWithString: "Puzzles stay on this Mac. Optional YouTube video uses the internet and opens with sound. Hide video anytime.")
+        let note: NSTextField = NSTextField(wrappingLabelWithString: "Puzzles stay on this Mac. Optional YouTube video uses the internet, starting at 2× with sound at 100% player volume. Hide video anytime.")
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
         content.addArrangedSubview(note)

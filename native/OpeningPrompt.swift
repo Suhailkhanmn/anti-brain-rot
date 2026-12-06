@@ -76,7 +76,8 @@ import AppKit
     }
 
     func updateCountdown(_ seconds: Int) {
-        countdown.stringValue = "Codex is working. Opening in \(seconds) \(seconds == 1 ? "second" : "seconds")."
+        let text: String = "Codex is working. Opening in \(seconds) \(seconds == 1 ? "second" : "seconds")."
+        if countdown.stringValue != text { countdown.stringValue = text }
     }
 
     func close() { panel.close() }
