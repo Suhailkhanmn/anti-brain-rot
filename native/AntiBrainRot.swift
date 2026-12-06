@@ -9,7 +9,7 @@ struct HookInput: Decodable {
     let hook_event_name: String
 }
 
-struct EstimateInput: Decodable {
+struct EstimateInput: Codable {
     let session_id: String
     let turn_id: String
     let seconds: Int
@@ -31,11 +31,25 @@ enum AntiBrainRotError: Error, CustomStringConvertible {
 
 enum FullscreenFailure: String { case enter, exit }
 
+struct BuildIdentity: Decodable {
+    let buildId: String
+    let sourceHash: String
+    let version: String
+    let channel: String
+}
+
+func bundledIdentity() throws -> BuildIdentity {
+    guard let url: URL = Bundle.main.url(forResource: "Build-Provenance", withExtension: "json") else { throw AntiBrainRotError.missingResource("build identity") }
+    return try JSONDecoder().decode(BuildIdentity.self, from: Data(contentsOf: url))
+}
+
 struct WorkSnapshot: Codable {
     let version: Int
     let hostProcessID: Int32
+    let hostLaunchDate: Date?
     let work: WorkLedger
     let opening: OpeningGate
+    let sequencer: LifecycleSequencer?
 }
 
 func validatedIdentifier(_ value: String, _ field: String) throws -> String {
@@ -46,12 +60,8 @@ func validatedIdentifier(_ value: String, _ field: String) throws -> String {
 }
 
 func sendEvent(_ action: String, _ session: String, _ turn: String, _ seconds: Int?) throws {
-    var components: URLComponents = URLComponents()
-    components.scheme = "interlude-codex"
-    components.host = action
-    components.queryItems = [URLQueryItem(name: "session", value: session), URLQueryItem(name: "turn", value: turn)]
-    if let seconds { components.queryItems?.append(URLQueryItem(name: "seconds", value: String(seconds))) }
-    guard let url: URL = components.url else { throw AntiBrainRotError.invalidInput("event URL") }
+    let event: AuthenticatedEvent = AuthenticatedEvent(action: action, session: session, turn: turn, seconds: seconds)
+    let url: URL = try signedEventURL(event)
     let executable: URL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     let appURL: URL = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let process: Process = Process()
@@ -111,44 +121,85 @@ func runEstimate() throws {
     private var statusItem: NSStatusItem?
     private var work: WorkLedger = WorkLedger()
     private var opening: OpeningGate = OpeningGate()
+    private var sequencer: LifecycleSequencer = LifecycleSequencer()
     private var openingPrompt: OpeningPrompt?
     private var openingTimer: Timer?
     private var fullscreenFailure: FullscreenFailure?
     private var fullscreenFailureTimer: Timer?
     private var fullscreenRetryCount: Int = 0
-    private var context: WorkContext? { work.current }
     private var host: NSRunningApplication?
     private var ready: Bool = false
+    private let statusSurface: StatusSurface = StatusSurface()
+    private var trackingProblem: String?
+    private var installationProblem: String?
+    private var routingDeferred: Bool = false
+    private var windowReconciliationScheduled: Bool = false
+    private var lastSignal: Date?
+    private var rejectionLogWindow: TimeInterval = 0
+    private var rejectionLogCount: Int = 0
     private var paused: Bool = false
     private let logger: Logger = Logger(subsystem: "com.suhail.interlude", category: "lifecycle")
     private let codexBundleID: String = "com.openai.codex"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        do {
+            let identity: BuildIdentity = try bundledIdentity()
+            logger.notice("event=launch version=\(identity.version, privacy: .public) build_id=\(identity.buildId, privacy: .public) source_hash=\(identity.sourceHash, privacy: .public) process=\(ProcessInfo.processInfo.processIdentifier)")
+        } catch { installationProblem = "This build is missing its identity. Rebuild or reinstall the app before enabling automatic games."; logger.error("event=identity_failed") }
         paused = UserDefaults.standard.bool(forKey: "interlude.paused")
         videoVisible = UserDefaults.standard.object(forKey: "interlude.videoVisible") == nil || UserDefaults.standard.bool(forKey: "interlude.videoVisible")
         let preference: Any? = UserDefaults.standard.object(forKey: "interlude.fullscreen")
         presentation = WindowPresentation(prefersFullscreen: preference == nil || UserDefaults.standard.bool(forKey: "interlude.fullscreen"))
-        do { try restoreWork() } catch { report(error) }
+        lastSignal = UserDefaults.standard.object(forKey: "interlude.lastSignal") as? Date
+        do { try restoreWork() } catch { trackingProblem = "Saved work tracking couldn’t be read. Reset tracking to resume automatic games; puzzles and streaks stay saved."; logger.error("event=work_restore_failed detail=\(String(describing: error), privacy: .private)") }
         configureMenu()
+        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeSpaceChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostTerminated(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(hostActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         logger.notice("event=focus target=game")
+        updateWeb()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            do { try receive(url) }
-            catch { report(error) }
+            do {
+                let delivery: VerifiedLifecycleEvent
+                do { delivery = try verifiedLifecycleEvent(url) } catch { recordRejectedSignal(); continue }
+                do {
+                    guard let sender: NSRunningApplication = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first(where: { app in
+                        guard let launched: Date = app.launchDate else { return false }
+                        return app.processIdentifier == delivery.host.processID && Int64((launched.timeIntervalSince1970 * 1_000_000).rounded()) == delivery.host.launchMicroseconds
+                    }) else { recordRejectedSignal(); continue }
+                    host = sender
+                    lastSignal = Date()
+                    UserDefaults.standard.set(lastSignal, forKey: "interlude.lastSignal")
+                    guard let action: LifecycleAction = LifecycleAction(rawValue: delivery.event.action) else { throw LifecycleSequenceError.invalidSignal }
+                    let signal: LifecycleSignal = LifecycleSignal(action: action, session: delivery.event.session, turn: delivery.event.turn, seconds: delivery.event.seconds)
+                    let effects: [LifecycleSignal] = try sequencer.accept(signal, delivery.sequence)
+                    for effect: LifecycleSignal in effects {
+                        try receive(AuthenticatedEvent(action: effect.action.rawValue, session: effect.session, turn: effect.turn, seconds: effect.seconds))
+                    }
+                    persistWork()
+                } catch { report(error) }
+            }
+
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        DispatchQueue.main.async { [weak self] in self?.showCurrent() }
+        return false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showCurrent()
         return false
     }
 
@@ -157,16 +208,21 @@ func runEstimate() throws {
         closeOpeningPrompt()
         clearFullscreenFailure()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
     }
 
     @objc private func hostTerminated(_ notification: Notification) {
         guard let app: NSRunningApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-        if app.bundleIdentifier == codexBundleID { opening.clear(); closeOpeningPrompt(); work.clear(); persistWork(); finish(false) }
+        if app.bundleIdentifier == codexBundleID { opening.clear(); closeOpeningPrompt(); work.clear(); sequencer = LifecycleSequencer(); persistWork(); finish(false) }
     }
 
     @objc private func hostActivated(_ notification: Notification) {
         guard let app: NSRunningApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-        if app.bundleIdentifier == codexBundleID { logger.notice("event=focus target=codex") }
+        if app.bundleIdentifier == codexBundleID {
+            logger.notice("event=focus target=codex")
+            host = app
+            if routingDeferred { reconcileDisplays() }
+        }
     }
 
     private func configureMenu() {
@@ -174,9 +230,13 @@ func runEstimate() throws {
         item.button?.image = NSImage(systemSymbolName: "circle.grid.2x2", accessibilityDescription: "Anti Brain Rot")
         let menu: NSMenu = NSMenu()
         menu.addItem(NSMenuItem(title: "Anti Brain Rot", action: nil, keyEquivalent: ""))
-        let resume: NSMenuItem = NSMenuItem(title: "Return to puzzle", action: #selector(showCurrent), keyEquivalent: "")
+        let resume: NSMenuItem = NSMenuItem(title: "Open puzzle or status", action: #selector(showCurrent), keyEquivalent: "")
         resume.target = self
         menu.addItem(resume)
+        let stay: NSMenuItem = NSMenuItem(title: "Stay in Codex for this task", action: #selector(stayFromMenu), keyEquivalent: "s")
+        stay.keyEquivalentModifierMask = [.command, .shift]
+        stay.target = self
+        menu.addItem(stay)
         let pause: NSMenuItem = NSMenuItem(title: paused ? "Resume automatic games" : "Pause automatic games", action: #selector(togglePause), keyEquivalent: "")
         pause.target = self
         pause.tag = 1
@@ -192,6 +252,10 @@ func runEstimate() throws {
         let applicationMenu: NSMenu = NSMenu(title: "Anti Brain Rot")
         let mainQuit: NSMenuItem = NSMenuItem(title: "Quit Anti Brain Rot", action: #selector(quitApp), keyEquivalent: "q")
         mainQuit.target = self
+        let mainStay: NSMenuItem = NSMenuItem(title: "Stay in Codex for this task", action: #selector(stayFromMenu), keyEquivalent: "s")
+        mainStay.keyEquivalentModifierMask = [.command, .shift]
+        mainStay.target = self
+        applicationMenu.addItem(mainStay)
         applicationMenu.addItem(mainQuit)
         applicationItem.submenu = applicationMenu
         main.addItem(applicationItem)
@@ -228,19 +292,95 @@ func runEstimate() throws {
     }
 
     @objc private func showCurrent() {
-        guard !paused, context != nil else { return }
-        guard work.present() == .open else { return }
-        opening.presentManually()
-        persistWork()
-        closeOpeningPrompt()
-        do { try show(); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) } catch { report(error) }
+        if window?.isVisible == true && trackingProblem == nil && installationProblem == nil {
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            updateWeb()
+            return
+        }
+        let title: String = paused ? "Automatic games are paused." : work.tasks.isEmpty ? "Your next little break." : "Codex has work in progress."
+        let detail: String = routingDeferred ? "Codex’s visible window couldn’t be located. Automatic opening will wait. You can open your puzzle here." : paused ? "Open a saved puzzle anytime. Resume automatic games from the menu bar when you want them." : work.tasks.isEmpty ? "No Codex work is currently tracked. Open your saved puzzle, or send Codex a task after setup." : "Open your saved puzzle here, or keep working in Codex."
+        logger.notice("event=manual_status state=\(self.paused ? "paused" : "available", privacy: .public)")
+        statusSurface.show(CompanionStatus(title: title, detail: detail, lastSignal: lastSignal, trackingProblem: trackingProblem, installationProblem: installationProblem), { [weak self] in self?.showManually() }, { [weak self] in self?.resetWorkTracking() })
     }
 
-    private func receive(_ url: URL) throws {
-        guard url.scheme == "interlude-codex", let action: String = url.host, let parts: URLComponents = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw AntiBrainRotError.invalidInput("URL") }
-        let query: [URLQueryItem] = parts.queryItems ?? []
-        let session: String = try validatedIdentifier(query.first(where: { $0.name == "session" })?.value ?? "", "session")
-        let turn: String = try validatedIdentifier(query.first(where: { $0.name == "turn" })?.value ?? "", "turn")
+    private func resetWorkTracking() {
+        work.clear()
+        sequencer = LifecycleSequencer()
+        opening.clear()
+        closeOpeningPrompt()
+        UserDefaults.standard.removeObject(forKey: "interlude.workSnapshot")
+        trackingProblem = nil
+        updateWeb()
+        showCurrent()
+    }
+
+    /** Deliberate opening uses the person's current display, even with no tracked host task. */
+    private func showManually() {
+        guard installationProblem == nil else { showCurrent(); return }
+        guard let screen: NSScreen = NSScreen.main,
+              let identifier: NSNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { report(DisplayLayoutError.noDisplays); return }
+        do {
+            let area: DisplayArea = DisplayArea(id: identifier.uint32Value, frame: screen.frame, usableFrame: screen.visibleFrame)
+            placement = DisplayPlacement(mode: .single, hostID: area.id, target: area)
+            if window == nil { try createWindow() }
+            if !work.tasks.isEmpty { _ = work.present(); opening.presentManually(); persistWork() }
+            closeOpeningPrompt()
+            updateWeb()
+            apply(presentation.show())
+            if work.update.status != .working { video?.suspend() }
+        } catch { report(error) }
+    }
+
+    @objc private func stayFromMenu() {
+        opening.stay()
+        work.dismiss()
+        closeOpeningPrompt()
+        persistWork()
+        hide(true)
+    }
+
+    @objc private func displaysChanged(_ notification: Notification) { reconcileDisplays() }
+    @objc private func activeSpaceChanged(_ notification: Notification) { if routingDeferred { reconcileDisplays() }; updateWeb() }
+
+    private func reconcileDisplays() {
+        guard trackingProblem == nil && installationProblem == nil else { return }
+        if openingTimer != nil || routingDeferred {
+            do { try requestAutomaticOpening() } catch { report(error) }
+            return
+        }
+        guard window?.isVisible == true, presentation.intent == .visible else { return }
+        do {
+            let next: DisplayPlacement = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID)
+            placement = next
+            if next.mode == .single && presentation.displayMode == .companion && !NSApp.isActive {
+                // A disconnected companion returns windowed without taking focus from the host.
+                if let window { window.setFrame(next.target.usableFrame, display: true); appliedCompanionID = nil }
+                updateWeb()
+                logger.notice("event=display_reconciled state=single_windowed")
+            } else { apply(next.mode == .companion ? presentation.showCompanion() : presentation.show()); updateWeb() }
+        } catch DisplayLayoutError.codexWindowUnavailable {
+            routingDeferred = true
+            video?.suspend()
+            logger.notice("event=display_routing state=deferred")
+        } catch { report(error) }
+    }
+
+    private func recordRejectedSignal() {
+        let now: TimeInterval = ProcessInfo.processInfo.systemUptime
+        if now - rejectionLogWindow >= 60 { rejectionLogWindow = now; rejectionLogCount = 0 }
+        if rejectionLogCount < 5 { logger.error("event=signal_rejected reason=untrusted_or_invalid") }
+        rejectionLogCount += 1
+    }
+
+    private func receive(_ event: AuthenticatedEvent) throws {
+        guard trackingProblem == nil && installationProblem == nil else { logger.error("event=signal_deferred reason=tracking_repair_required"); return }
+        let action: String = event.action
+        let session: String = event.session
+        let turn: String = event.turn
+        lastSignal = Date()
+        UserDefaults.standard.set(lastSignal, forKey: "interlude.lastSignal")
+        if host == nil { host = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first }
         let change: PresentationChange
         switch action {
         case "start":
@@ -248,7 +388,7 @@ func runEstimate() throws {
             host = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first
             change = work.start(session, turn)
         case "estimate":
-            guard let raw: String = query.first(where: { $0.name == "seconds" })?.value, let seconds: Int = Int(raw), (5...14400).contains(seconds) else { throw AntiBrainRotError.invalidInput("seconds") }
+            guard let seconds: Int = event.seconds else { throw AntiBrainRotError.invalidInput("seconds") }
             work.estimate(session, turn, seconds)
             change = .refresh
         case "finish":
@@ -262,13 +402,13 @@ func runEstimate() throws {
         default: throw AntiBrainRotError.invalidInput("unknown action")
         }
         if action == "start" && change != .none {
-            let surface: OpeningSurface = window?.isVisible == true && window?.isOnActiveSpace == true && presentation.intent == .visible && (presentation.displayMode == .companion || NSApp.isActive) ? .visible : .hidden
+            let surface: OpeningSurface = window?.isVisible == true && window?.isOnActiveSpace == true && window?.occlusionState.contains(.visible) == true && presentation.intent == .visible && (presentation.displayMode == .companion || NSApp.isActive) ? .visible : .hidden
             opening.register(OpeningTask(session: session, turn: turn), surface)
         }
         opening.synchronize(work.tasks, work.presentation)
         persistWork()
         if work.presentation != .playing { closeOpeningPrompt() }
-        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) ready_notices=\(self.work.update?.pendingCount ?? 0) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
+        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) status=\(self.work.update.status.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) ready_notices=\(self.work.update.pendingCount) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         switch change {
         case .open: try requestAutomaticOpening()
         case .refresh:
@@ -281,12 +421,30 @@ func runEstimate() throws {
                 updateWeb()
                 focusHost()
             } else { hide(action != "cancel") }
-        case .none: break
+        case .none: updateWeb()
         }
+        if action == "cancel" && work.tasks.isEmpty {
+            video?.suspend()
+            updateWeb()
+            if work.update.notice == nil && presentation.displayMode == .single && presentation.intent == .visible { hide(false) }
+        }
+        if work.update.status != .working { video?.suspend() }
         if action == "start" && change != .none && work.presentation == .playing && openingTimer == nil && presentation.intent == .visible && videoVisible { video?.beginWork() }
     }
 
     private func requestAutomaticOpening() throws {
+        guard trackingProblem == nil && installationProblem == nil else { return }
+        let display: DisplayPlacement
+        do { display = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID) }
+        catch DisplayLayoutError.codexWindowUnavailable {
+            routingDeferred = true
+            opening.deferForRouting()
+            closeOpeningPrompt()
+            video?.suspend()
+            logger.notice("event=display_routing state=deferred")
+            return
+        }
+        routingDeferred = false
         switch opening.request(work.tasks, work.presentation, ProcessInfo.processInfo.systemUptime) {
         case .none: closeOpeningPrompt()
         case .showGame:
@@ -298,10 +456,10 @@ func runEstimate() throws {
             if countdownFinished && videoVisible { video?.beginWork() }
         case .countdown(let seconds):
             if openingTimer == nil {
-                let display: DisplayPlacement = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID)
                 guard let screen: NSScreen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.hostID }) else { throw DisplayLayoutError.noDisplays }
-                openingPrompt = OpeningPrompt(onContinue: { [weak self] in self?.continueOpening() }, onStay: { [weak self] in self?.stayInCodex() })
+                openingPrompt = OpeningPrompt(disclosesVideo: videoVisible && !UserDefaults.standard.bool(forKey: "interlude.videoDisclosureShown"), onContinue: { [weak self] in self?.continueOpening() }, onStay: { [weak self] in self?.stayInCodex() }, onVideoChoice: { [weak self] visible in self?.setVideoPreference(visible) })
                 openingPrompt?.show(seconds, screen.visibleFrame)
+                if videoVisible { UserDefaults.standard.set(true, forKey: "interlude.videoDisclosureShown") }
                 logger.notice("event=opening_prompt state=pending seconds=5 host_focused=\(self.host?.isActive == true)")
                 let timer: Timer = Timer(timeInterval: 0.1, target: self, selector: #selector(openingTick), userInfo: nil, repeats: true)
                 openingTimer = timer
@@ -339,9 +497,9 @@ func runEstimate() throws {
 
     private func show() throws {
         let foregroundBefore: pid_t = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        placement = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID)
         if window == nil { try createWindow() }
         guard let window else { throw AntiBrainRotError.missingResource("window") }
-        placement = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID)
         let effects: [WindowEffect] = placement?.mode == .companion ? presentation.showCompanion() : presentation.show()
         updateWeb()
         apply(effects)
@@ -354,8 +512,8 @@ func runEstimate() throws {
     private func restoreWork() throws {
         guard !paused, let data: Data = UserDefaults.standard.data(forKey: "interlude.workSnapshot") else { return }
         let snapshot: WorkSnapshot = try JSONDecoder().decode(WorkSnapshot.self, from: data)
-        guard snapshot.version == 1 else { throw AntiBrainRotError.invalidInput("saved work status version") }
-        guard let app: NSRunningApplication = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first(where: { $0.processIdentifier == snapshot.hostProcessID }) else {
+        guard (1...3).contains(snapshot.version) else { throw AntiBrainRotError.invalidInput("saved work status version") }
+        guard let app: NSRunningApplication = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first(where: { $0.processIdentifier == snapshot.hostProcessID && (snapshot.hostLaunchDate == nil || $0.launchDate == snapshot.hostLaunchDate) }) else {
             UserDefaults.standard.removeObject(forKey: "interlude.workSnapshot")
             logger.notice("event=work_restored state=expired_host")
             return
@@ -363,6 +521,7 @@ func runEstimate() throws {
         host = app
         work = snapshot.work
         opening = snapshot.opening
+        sequencer = snapshot.sequencer ?? LifecycleSequencer(restoring: work.tasks)
         opening.prepareForRelaunch()
         opening.synchronize(work.tasks, work.presentation)
         logger.notice("event=work_restored active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count)")
@@ -371,7 +530,7 @@ func runEstimate() throws {
     private func persistWork() {
         guard let host else { return }
         do {
-            let snapshot: WorkSnapshot = WorkSnapshot(version: 1, hostProcessID: host.processIdentifier, work: work, opening: opening)
+            let snapshot: WorkSnapshot = WorkSnapshot(version: 3, hostProcessID: host.processIdentifier, hostLaunchDate: host.launchDate, work: work, opening: opening, sequencer: sequencer)
             UserDefaults.standard.set(try JSONEncoder().encode(snapshot), forKey: "interlude.workSnapshot")
         } catch { report(error) }
     }
@@ -421,11 +580,13 @@ func runEstimate() throws {
     }
 
     private func updateWeb() {
-        guard ready, let update: GameUpdate = work.update, let webView else { return }
+        guard ready, let webView else { return }
+        let update: GameUpdate = work.update
+        if update.status == .ready { logger.notice("event=ready_update window_visible=\(self.window?.isVisible == true) active_space=\(self.window?.isOnActiveSpace == true) exposed=\(self.window?.occlusionState.contains(.visible) == true) minimized=\(self.window?.isMiniaturized == true)") }
         do {
             let data: Data = try JSONEncoder().encode(update)
             guard let json: String = String(data: data, encoding: .utf8) else { throw AntiBrainRotError.invalidInput("context encoding") }
-            webView.evaluateJavaScript("window.interlude.setDisplayMode('\(presentation.displayMode.rawValue)');window.interlude.setVideoVisible(\(videoVisible));window.interlude.update(\(json))") { [weak self] _, error in
+            webView.evaluateJavaScript("window.interlude.setSurfaceVisible(\(window?.isVisible == true && window?.isOnActiveSpace == true && window?.isMiniaturized == false && window?.occlusionState.contains(.visible) == true && presentation.intent == .visible));window.interlude.setDisplayMode('\((placement?.mode ?? presentation.displayMode).rawValue)');window.interlude.setVideoVisible(\(videoVisible));window.interlude.update(\(json))") { [weak self] _, error in
                 if let error { MainActor.assumeIsolated { self?.report(error) } }
             }
         } catch { report(error) }
@@ -436,10 +597,12 @@ func runEstimate() throws {
         apply(returnToHost ? presentation.returnToHost() : presentation.hide())
     }
 
-    private func toggleVideo() {
-        guard let window, let splitView, let video else { report(AntiBrainRotError.missingResource("video layout")); return }
-        videoVisible.toggle()
+    private func toggleVideo() { setVideoPreference(!videoVisible) }
+
+    private func setVideoPreference(_ visible: Bool) {
+        videoVisible = visible
         UserDefaults.standard.set(videoVisible, forKey: "interlude.videoVisible")
+        guard let window, let splitView, let video else { return }
         splitView.setVisibilityPriority(videoVisible ? .mustHold : .notVisible, for: video.view)
         if let area: NSRect = window.screen?.visibleFrame {
             let width: CGFloat = min(minimumWindowWidth, area.width)
@@ -451,7 +614,7 @@ func runEstimate() throws {
                 window.setFrame(frame, display: true)
             }
         }
-        if videoVisible && window.isVisible && !window.isMiniaturized && work.presentation != .attention { video.resume() }
+        if videoVisible && window.isVisible && !window.isMiniaturized && work.update.status == .working { video.resume() }
         else { video.suspend() }
         logger.notice("event=video_visibility state=\(self.videoVisible ? "shown" : "hidden", privacy: .public)")
         updateWeb()
@@ -459,6 +622,7 @@ func runEstimate() throws {
 
     private func apply(_ effects: [WindowEffect]) {
         for effect in effects {
+            guard presentation.commit(effect) else { continue }
             logger.notice("event=window_effect effect=\(String(describing: effect), privacy: .public) phase=\(String(describing: self.presentation.phase), privacy: .public)")
             switch effect {
             case .show:
@@ -486,7 +650,8 @@ func runEstimate() throws {
                     window?.makeKeyAndOrderFront(nil)
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                if videoVisible { video?.resume() }
+                if videoVisible && work.update.status == .working { video?.resume() }
+                updateWeb()
             case .enterFullscreen, .exitFullscreen:
                 window?.toggleFullScreen(nil)
             case .hide, .hideAndReturn:
@@ -498,16 +663,47 @@ func runEstimate() throws {
     }
 
     private func focusHost() {
-        guard let host else { logger.error("event=return_failed reason=host_unavailable"); return }
-        if host.activate(options: []) { logger.notice("event=return focus=codex") }
-        else { logger.error("event=return_failed reason=host_activation_failed") }
+        guard let host, !host.isTerminated else { logger.error("event=return_failed reason=host_unavailable"); return }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier {
+            logger.notice("event=return focus=codex state=already_active")
+            return
+        }
+        guard let applicationURL: URL = host.bundleURL else { logger.error("event=return_failed reason=host_bundle_unavailable"); return }
+        let configuration: NSWorkspace.OpenConfiguration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.createsNewApplicationInstance = false
+        configuration.addsToRecentItems = false
+        NSApp.yieldActivation(to: host)
+        NSWorkspace.shared.openApplication(at: applicationURL, configuration: configuration) { [weak self] application, error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let error { self.logger.error("event=return_failed reason=workspace_activation_failed detail=\(error.localizedDescription, privacy: .private)"); return }
+                guard application?.processIdentifier == host.processIdentifier else { self.logger.error("event=return_failed reason=unexpected_host_process"); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    guard let self else { return }
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier { self.logger.notice("event=return focus=codex state=observed") }
+                    else { self.logger.error("event=return_failed reason=host_activation_not_observed") }
+                }
+            }
+        }
     }
 
     private func returnFromGame() {
-        work.acknowledgeAllCompletions()
+        work.acknowledgeVisibleCompletions()
         if presentation.displayMode == .companion { updateWeb(); focusHost() }
         else { opening.stay(); work.dismiss(); hide(true) }
         persistWork()
+    }
+
+    /** The queued closure reads current intent; it never captures a precomputed native command. */
+    private func scheduleWindowReconciliation() {
+        guard !windowReconciliationScheduled else { return }
+        windowReconciliationScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.windowReconciliationScheduled = false
+            self.apply(self.presentation.reconcile())
+        }
     }
 
     private func syncFullscreen() {
@@ -525,16 +721,17 @@ func runEstimate() throws {
         fullscreenRetryCount = 0
         logger.notice("event=fullscreen state=entered")
         syncFullscreen()
-        apply(presentation.didEnterFullscreen())
+        presentation.didEnterFullscreen()
+        scheduleWindowReconciliation()
     }
     func windowWillExitFullScreen(_ notification: Notification) { logger.notice("event=fullscreen state=exiting"); presentation.willExitFullscreen(); syncFullscreen() }
     func windowDidExitFullScreen(_ notification: Notification) {
         clearFullscreenFailure()
         fullscreenRetryCount = 0
         logger.notice("event=fullscreen state=exited")
-        let effects: [WindowEffect] = presentation.didExitFullscreen()
+        presentation.didExitFullscreen()
         syncFullscreen()
-        DispatchQueue.main.async { [weak self] in self?.apply(effects) }
+        scheduleWindowReconciliation()
     }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         guard window === self.window else { return }
@@ -569,7 +766,8 @@ func runEstimate() throws {
             fullscreenRetryCount = 0
             logger.notice("event=fullscreen state=reconciled operation=\(failure.rawValue, privacy: .public)")
             syncFullscreen()
-            apply(failure == .enter ? presentation.didEnterFullscreen() : presentation.didExitFullscreen())
+            if failure == .enter { presentation.didEnterFullscreen() } else { presentation.didExitFullscreen() }
+            scheduleWindowReconciliation()
             return
         }
         if fullscreenRetryCount < 2 {
@@ -588,8 +786,9 @@ func runEstimate() throws {
         alert.informativeText = failure == .enter ? "Try the Full screen button again. Your puzzle is saved." : "Use the green window button to leave full screen, then switch back to Codex. Your puzzle is saved."
         alert.runModal()
     }
-    func windowDidMiniaturize(_ notification: Notification) { video?.suspend() }
-    func windowDidDeminiaturize(_ notification: Notification) { if videoVisible && work.presentation != .attention { video?.resume() } }
+    func windowDidMiniaturize(_ notification: Notification) { video?.suspend(); updateWeb() }
+    func windowDidDeminiaturize(_ notification: Notification) { if videoVisible && work.update.status == .working { video?.resume() }; updateWeb() }
+    func windowDidChangeOcclusionState(_ notification: Notification) { logger.notice("event=surface_exposure exposed=\(self.window?.occlusionState.contains(.visible) == true) active_space=\(self.window?.isOnActiveSpace == true)"); updateWeb() }
 
     private func finish(_ returnToHost: Bool) {
         hide(returnToHost)
@@ -598,7 +797,7 @@ func runEstimate() throws {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         opening.stay()
-        work.acknowledgeAllCompletions()
+        work.acknowledgeVisibleCompletions()
         work.dismiss()
         persistWork()
         hide(true)
@@ -609,25 +808,26 @@ func runEstimate() throws {
         guard message.frameInfo.isMainFrame else { return }
         guard let body: [String: String] = message.body as? [String: String], let action: String = body["action"] else { report(AntiBrainRotError.invalidInput("game message")); return }
         switch action {
-        case "ready": ready = true; updateWeb(); syncFullscreen()
+        case "ready": ready = true; logger.notice("event=game_ready"); updateWeb(); syncFullscreen()
         case "dismiss": returnFromGame()
         case "open-source":
             guard let raw: String = body["detail"], let url: URL = URL(string: raw), url.scheme == "https", url.host != nil else { report(AntiBrainRotError.invalidInput("fact source URL")); return }
             if !NSWorkspace.shared.open(url) { report(AntiBrainRotError.invalidInput("fact source could not open")) }
         case "acknowledge-ready":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion acknowledgement")); return }
-            work.acknowledgeCompletion(session, turn)
+            work.acknowledgeVisibleCompletion(session, turn)
             persistWork()
             updateWeb()
         case "ready-visible":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion receipt")); return }
-            guard work.tasks.isEmpty, work.update?.notice == CompletionNotice(session: session, turn: turn) else { logger.notice("event=ready_receipt state=stale"); return }
+            guard window?.isVisible == true, window?.isOnActiveSpace == true, window?.isMiniaturized == false, window?.occlusionState.contains(.visible) == true, presentation.intent == .visible, work.tasks.isEmpty, work.update.notice == CompletionNotice(session: session, turn: turn) else { logger.notice("event=ready_receipt state=stale"); return }
+            work.confirmCompletionVisible(session, turn)
             logger.notice("event=ready_visible session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         case "fullscreen": toggleFullscreen()
         case "toggle-video": toggleVideo()
         case "escape":
             if presentation.phase != .windowed { apply(presentation.toggleFullscreen()); syncFullscreen() }
-            else { opening.stay(); work.acknowledgeAllCompletions(); work.dismiss(); persistWork(); hide(true) }
+            else { opening.stay(); work.acknowledgeVisibleCompletions(); work.dismiss(); persistWork(); hide(true) }
         case "error": logger.error("event=game_error detail=\(body["detail"] ?? "Unknown game error", privacy: .private)")
         default: report(AntiBrainRotError.invalidInput("game action"))
         }
@@ -656,9 +856,15 @@ func runEstimate() throws {
     }
 }
 
-if CommandLine.arguments.contains("--hook") || CommandLine.arguments.contains("--estimate") || CommandLine.arguments.contains("--mcp") {
+if CommandLine.arguments.contains("--hook") || CommandLine.arguments.contains("--estimate") || CommandLine.arguments.contains("--mcp") || CommandLine.arguments.contains("--identity") {
     do {
-        if CommandLine.arguments.contains("--hook") { try runHook() }
+        if CommandLine.arguments.contains("--identity") {
+            let identity: BuildIdentity = try bundledIdentity()
+            let data: Data = try Data(contentsOf: Bundle.main.url(forResource: "Build-Provenance", withExtension: "json")!)
+            guard identity.version == Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { throw AntiBrainRotError.invalidInput("bundle identity version mismatch") }
+            FileHandle.standardOutput.write(data)
+        }
+        else if CommandLine.arguments.contains("--hook") { try runHook() }
         else if CommandLine.arguments.contains("--estimate") { try runEstimate() }
         else { try runMCP() }
     } catch {

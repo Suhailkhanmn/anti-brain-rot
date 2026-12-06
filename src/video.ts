@@ -39,7 +39,6 @@ videoWindow.onYouTubeIframeAPIReady = (): void => {
       onStateChange(event: StateEvent): void {
         if (event.data === 1) {
           if (!visible) { hostPausePending = true; event.target.pauseVideo(); return; }
-          if (event.target.getPlaybackRate() !== playbackRate) event.target.setPlaybackRate(playbackRate);
           wantsPlayback = true;
           notify({ action: "playing", muted: String(event.target.isMuted()), volume: String(event.target.getVolume()), seconds: String(Math.floor(event.target.getCurrentTime())), rate: String(event.target.getPlaybackRate()) });
         }

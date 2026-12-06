@@ -36,6 +36,7 @@ indirect enum JSONValue: Codable {
 }
 
 struct MCPRequest: Decodable {
+    let jsonrpc: String
     let id: JSONValue?
     let method: String
     let params: JSONValue?
@@ -76,29 +77,80 @@ func handleMCP(_ request: MCPRequest) throws -> JSONValue {
         }
         let session: String = try validatedIdentifier(rawSession, "session_id")
         let turn: String = try validatedIdentifier(rawTurn, "turn_id")
-        try sendEvent("estimate", session, turn, Int(number))
+        try sendEstimateToCurrentHelper(session, turn, Int(number))
         return .object(["content": mcpText("Anti Brain Rot received the approximate work duration. Continue the user's task immediately."), "structuredContent": .object(["seconds": .number(number), "estimated": .bool(true)])])
     default: throw AntiBrainRotError.invalidInput("unsupported MCP operation: \(request.method)")
     }
 }
 
+/** Resident transports invoke the current installed helper after an app update. */
+func sendEstimateToCurrentHelper(_ session: String, _ turn: String, _ seconds: Int) throws {
+    let process: Process = Process()
+    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    process.arguments = ["--estimate"]
+    let input: Pipe = Pipe()
+    let errors: Pipe = Pipe()
+    process.standardInput = input
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = errors
+    try process.run()
+    input.fileHandleForWriting.write(try JSONEncoder().encode(EstimateInput(session_id: session, turn_id: turn, seconds: seconds)))
+    try input.fileHandleForWriting.close()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+        let detail: String = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        throw AntiBrainRotError.invalidInput("current estimate helper failed (status \(process.terminationStatus)): \(detail)")
+    }
+}
+
+func writeMCP(_ value: JSONValue) throws {
+    FileHandle.standardOutput.write(try JSONEncoder().encode(value))
+    FileHandle.standardOutput.write(Data("\n".utf8))
+}
+
+func processMCPLine(_ data: Data) throws {
+    let request: MCPRequest
+    do { request = try JSONDecoder().decode(MCPRequest.self, from: data) }
+    catch {
+        try writeMCP(.object(["jsonrpc": .string("2.0"), "id": .null, "error": .object(["code": .number(-32700), "message": .string("Invalid JSON-RPC request. Send one JSON object per line.")])]))
+        return
+    }
+    guard request.jsonrpc == "2.0" else {
+        try writeMCP(.object(["jsonrpc": .string("2.0"), "id": request.id ?? .null, "error": .object(["code": .number(-32600), "message": .string("jsonrpc must be 2.0.")])]))
+        return
+    }
+    guard let id: JSONValue = request.id else { return }
+    let reply: JSONValue
+    do {
+        reply = .object(["jsonrpc": .string("2.0"), "id": id, "result": try handleMCP(request)])
+    } catch {
+        if request.method == "tools/call" {
+            reply = .object(["jsonrpc": .string("2.0"), "id": id, "result": .object(["isError": .bool(true), "content": mcpText(String(describing: error))])])
+        } else {
+            reply = .object(["jsonrpc": .string("2.0"), "id": id, "error": .object(["code": .number(-32601), "message": .string(String(describing: error))])])
+        }
+    }
+    try writeMCP(reply)
+}
+
+/** Limits an incomplete line before decoding; malformed clients cannot kill a healthy transport. */
 func runMCP() throws {
-    while let line: String = readLine() {
-        guard line.utf8.count < 1_048_576 else { throw AntiBrainRotError.invalidInput("MCP request exceeds 1 MB") }
-        let request: MCPRequest = try JSONDecoder().decode(MCPRequest.self, from: Data(line.utf8))
-        guard let id: JSONValue = request.id else { continue }
-        let reply: JSONValue
-        do {
-            reply = .object(["jsonrpc": .string("2.0"), "id": id, "result": try handleMCP(request)])
-        } catch {
-            if request.method == "tools/call" {
-                reply = .object(["jsonrpc": .string("2.0"), "id": id, "result": .object(["isError": .bool(true), "content": mcpText(String(describing: error))])])
-            } else {
-                reply = .object(["jsonrpc": .string("2.0"), "id": id, "error": .object(["code": .number(-32601), "message": .string(String(describing: error))])])
+    var line: Data = Data()
+    var discarding: Bool = false
+    while let chunk: Data = try FileHandle.standardInput.read(upToCount: 4096), !chunk.isEmpty {
+        for byte: UInt8 in chunk {
+            if byte == 10 {
+                if discarding {
+                    try writeMCP(.object(["jsonrpc": .string("2.0"), "id": .null, "error": .object(["code": .number(-32600), "message": .string("MCP request exceeds 1 MB.")])]))
+                } else if !line.isEmpty { try processMCPLine(line) }
+                line.removeAll(keepingCapacity: true)
+                discarding = false
+            } else if !discarding {
+                if line.count >= 1_048_576 { line.removeAll(keepingCapacity: true); discarding = true }
+                else { line.append(byte) }
             }
         }
-        let output: Data = try JSONEncoder().encode(reply)
-        FileHandle.standardOutput.write(output)
-        FileHandle.standardOutput.write(Data("\n".utf8))
     }
+    if discarding { throw AntiBrainRotError.invalidInput("MCP request exceeds 1 MB") }
+    if !line.isEmpty { try processMCPLine(line) }
 }

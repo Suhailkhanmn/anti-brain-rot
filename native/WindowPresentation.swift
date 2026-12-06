@@ -16,18 +16,22 @@ struct WindowPresentation {
     private(set) var intent: WindowIntent = .hidden
     private(set) var prefersFullscreen: Bool
     private(set) var displayMode: DisplayMode = .single
+    private var surfaceVisible: Bool = false
+    private var needsDisplayRefresh: Bool = false
 
     init(prefersFullscreen: Bool) { self.prefersFullscreen = prefersFullscreen }
 
     mutating func show() -> [WindowEffect] {
         displayMode = .single
         intent = .visible
+        needsDisplayRefresh = true
         return reconcile()
     }
 
     mutating func showCompanion() -> [WindowEffect] {
         displayMode = .companion
         intent = .visible
+        needsDisplayRefresh = true
         return reconcile()
     }
 
@@ -46,33 +50,24 @@ struct WindowPresentation {
         switch phase {
         case .windowed:
             prefersFullscreen = true
-            phase = .entering
-            return [.enterFullscreen]
         case .fullscreen:
             prefersFullscreen = false
-            phase = .exiting
-            return [.exitFullscreen]
         case .entering, .exiting: return []
         }
+        return reconcile()
     }
 
     mutating func willEnterFullscreen() { phase = .entering; prefersFullscreen = true }
 
-    mutating func didEnterFullscreen() -> [WindowEffect] {
-        phase = .fullscreen
-        if intent == .visible && displayMode == .single { return [] }
-        return reconcile()
-    }
+    /** Native observations update immediately and never commit an unissued command. */
+    mutating func didEnterFullscreen() { phase = .fullscreen }
 
     mutating func willExitFullscreen() {
         if phase != .exiting { prefersFullscreen = false }
         phase = .exiting
     }
 
-    mutating func didExitFullscreen() -> [WindowEffect] {
-        phase = .windowed
-        return reconcile()
-    }
+    mutating func didExitFullscreen() { phase = .windowed }
 
     mutating func failedToEnterFullscreen() {
         phase = .windowed
@@ -85,21 +80,41 @@ struct WindowPresentation {
 
     mutating func retryFullscreenExit() -> [WindowEffect] { phase = .fullscreen; return reconcile() }
 
-    private mutating func reconcile() -> [WindowEffect] {
+    /** Plan from current intent when the native owner's deferred drain executes. */
+    func reconcile() -> [WindowEffect] {
         switch phase {
         case .entering, .exiting: return []
         case .fullscreen:
-            guard intent != .visible || displayMode == .companion else { return [.show] }
-            phase = .exiting
-            return [.exitFullscreen]
+            if intent != .visible || displayMode == .companion || !prefersFullscreen { return [.exitFullscreen] }
+            return !surfaceVisible || needsDisplayRefresh ? [.show] : []
         case .windowed:
             switch intent {
-            case .hidden: return [.hide]
+            case .hidden: return surfaceVisible ? [.hide] : []
             case .returnToHost: return [.hideAndReturn]
             case .visible:
-                if prefersFullscreen && displayMode == .single { phase = .entering; return [.show, .enterFullscreen] }
-                return [.show]
+                let visibleEffects: [WindowEffect] = !surfaceVisible || needsDisplayRefresh ? [.show] : []
+                return prefersFullscreen && displayMode == .single ? visibleEffects + [.enterFullscreen] : visibleEffects
             }
         }
+    }
+
+    /** Commit immediately before its synchronous native effect; stale plans are rejected. */
+    mutating func commit(_ effect: WindowEffect) -> Bool {
+        guard reconcile().contains(effect) else { return false }
+        switch effect {
+        case .show:
+            surfaceVisible = true
+            needsDisplayRefresh = false
+        case .enterFullscreen: phase = .entering
+        case .exitFullscreen: phase = .exiting
+        case .hide:
+            surfaceVisible = false
+            needsDisplayRefresh = false
+        case .hideAndReturn:
+            surfaceVisible = false
+            needsDisplayRefresh = false
+            intent = .hidden
+        }
+        return true
     }
 }

@@ -2,7 +2,7 @@ import type { QuizQuestion } from "./quiz";
 
 export const openingQuizQuestionId: string = "irreconcilable-weather-conditions";
 
-/** Original questions approved in the question-bank chat, with a source for each reveal. */
+/** Original quiz prompts with a factual source for each reveal. */
 export const quizQuestions: readonly QuizQuestion[] = [
   {
     "id": "infrastructure-takeaway-edition",
@@ -17,7 +17,7 @@ export const quizQuestions: readonly QuizQuestion[] = [
     "answer": 1,
     "explanation": "The thieves dismantled an unused bridge in Rohtas district using machinery and cutting equipment. Residents initially believed they were authorised workers.",
     "source": {
-      "title": "BBC reporting",
+      "title": "BBC reporting · MyJoyOnline",
       "url": "https://www.myjoyonline.com/8-arrested-for-stealing-a-60-foot-long-bridge-in-india/"
     }
   },
@@ -153,7 +153,7 @@ export const quizQuestions: readonly QuizQuestion[] = [
     "answer": 1,
     "explanation": "Morimoto offers companionship with very limited demands: accompanying someone or simply being there. Reuters reported in 2022 that he had completed thousands of bookings.",
     "source": {
-      "title": "Reuters reporting",
+      "title": "Reuters reporting · Onmanorama",
       "url": "https://www.onmanorama.com/career-and-campus/top-news/2022/09/06/japanese-man-earns-living-doing-nothing.html"
     }
   },
@@ -272,7 +272,7 @@ export const quizQuestions: readonly QuizQuestion[] = [
     "answer": 0,
     "explanation": "The wider trains required alterations to numerous older platforms. Their clearance requirements had not been properly accounted for across the existing network.",
     "source": {
-      "title": "NPR reporting",
+      "title": "NPR reporting · KTOO",
       "url": "https://www.ktoo.org/2014/05/23/beaucoup-frances-new-trains-wider-platforms/"
     }
   },

@@ -1,43 +1,18 @@
-import { mkdir, writeFile, rename } from "node:fs/promises";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { installApplication, stopGui } from "./install-support.mjs";
+import { resolveCodexRuntime, runCommand, verifyCodexPluginCapabilities } from "./runtime.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const destination = join(homedir(), "Applications/Anti Brain Rot.app");
-const binary = join(destination, "Contents/MacOS/AntiBrainRot");
-const codex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
-const legacyApp = join(homedir(), "Applications/Interlude.app");
-await mkdir(join(homedir(), "Applications"), { recursive: true });
-const previousApps = [destination, legacyApp].filter(path => existsSync(path));
-for (const previousApp of previousApps) {
-  const identifier = execFileSync("/usr/libexec/PlistBuddy", ["-c", "Print CFBundleIdentifier", join(previousApp, "Contents/Info.plist")], { encoding: "utf8" }).trim();
-  if (identifier !== "com.suhail.interlude") throw new Error(`An unrelated application is installed at ${previousApp}. Move it before installing Anti Brain Rot.`);
-}
-for (const previousApp of previousApps) {
-  const executable = join(previousApp, previousApp === legacyApp ? "Contents/MacOS/Interlude" : "Contents/MacOS/AntiBrainRot");
-  const literal = executable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const stopped = spawnSync("/usr/bin/pkill", ["-TERM", "-f", `^${literal}( |$)`]);
-  if (stopped.status !== 0 && stopped.status !== 1) throw new Error("The previous Anti Brain Rot process could not be stopped for installation.");
-}
-if (existsSync(legacyApp)) {
-  const backup = join(homedir(), "Library/Application Support/Anti Brain Rot/Previous Installations");
-  await mkdir(backup, { recursive: true });
-  execFileSync("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-u", legacyApp], { stdio: "inherit" });
-  await rename(legacyApp, join(backup, `Interlude-${Date.now()}.bundle`));
-}
-execFileSync("/usr/bin/ditto", ["-x", "-k", join(root, "dist/Anti-Brain-Rot.zip"), join(homedir(), "Applications")], { stdio: "inherit" });
-execFileSync("codesign", ["--verify", "--deep", "--strict", destination], { stdio: "inherit" });
-const command = `"${binary}" --hook`;
-const hooks = {};
-for (const event of ["UserPromptSubmit", "Stop", "Interrupt", "SessionEnd", "PermissionRequest", "PreModelRequest"]) hooks[event] = [{ hooks: [{ type: "command", command, timeout: event === "Interrupt" || event === "SessionEnd" || event === "PreModelRequest" ? 3 : 5 }] }];
-hooks.PreToolUse = [{ matcher: ".*(request_user_input|cua_repl|computer_use|browser).*", hooks: [{ type: "command", command, timeout: 3 }] }];
-await mkdir(join(root, "plugin/hooks"), { recursive: true });
-await writeFile(join(root, "plugin/hooks/hooks.json"), JSON.stringify({ description: "Shows local puzzles while Codex works, notifies when ready, and switches back when you choose or Codex needs attention. Never approves or blocks Codex work.", hooks }, null, 2));
-await writeFile(join(root, "plugin/.mcp.json"), JSON.stringify({ mcpServers: { interlude: { command: binary, args: ["--mcp"] } } }, null, 2));
-execFileSync("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", destination], { stdio: "inherit" });
-execFileSync(codex, ["plugin", "marketplace", "add", root, "--json"], { stdio: "inherit" });
-execFileSync(codex, ["plugin", "add", "interlude@interlude-local", "--json"], { stdio: "inherit" });
-console.log("Installed Anti Brain Rot and its Codex plugin.");
+if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("Anti Brain Rot supports Apple Silicon Macs only.");
+if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Installation requires Node.js 24 or later.");
+if (Number(runCommand("/usr/bin/sw_vers", ["-productVersion"]).split(".")[0]) < 14) throw new Error("Anti Brain Rot requires macOS 14 or later.");
+const runtime = await resolveCodexRuntime(process.env);
+verifyCodexPluginCapabilities(runtime, runCommand);
+const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+const manifest = JSON.parse(await readFile(join(root, "dist/Anti-Brain-Rot-local-source-build.manifest.json"), "utf8"));
+if (manifest.version !== version || manifest.channel !== "local-source-build" || typeof manifest.archiveSha256 !== "string") throw new Error("Build manifest does not match this source checkout. Run npm run build first.");
+const result = await installApplication({ root, home: homedir(), codexHome: process.env.CODEX_HOME ?? join(homedir(), ".codex"), archive: join(root, "dist/Anti-Brain-Rot-local-source-build.zip"), manifest, expectedVersion: version, runtime }, { run: runCommand, stopGui });
+console.log(JSON.stringify({ ...result, codexVersion: runtime.version, next: "Review and trust the seven hooks in Codex /hooks, fully quit/reopen Codex, then run npm run verify:installed. Hook-containing plugins use manual desktop installation and cannot enter the public directory." }, null, 2));

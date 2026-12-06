@@ -14,6 +14,13 @@ enum PlayPresentation: String, Codable {
     case ready
 }
 
+enum WorkStatus: String, Codable {
+    case idle
+    case working
+    case attention
+    case ready
+}
+
 enum PresentationChange: Equatable {
     case open
     case refresh
@@ -44,15 +51,23 @@ struct CompletionNotice: Codable, Equatable {
 }
 
 struct GameUpdate: Encodable {
-    let context: WorkContext
+    let status: WorkStatus
+    let context: WorkContext?
+    let estimatedSeconds: Int?
+    let activeCount: Int
+    let waitingCount: Int
     let notice: CompletionNotice?
     let pendingCount: Int
 
-    enum CodingKeys: String, CodingKey { case context, notice, pendingCount }
+    enum CodingKeys: String, CodingKey { case status, context, estimatedSeconds, activeCount, waitingCount, notice, pendingCount }
 
     func encode(to encoder: Encoder) throws {
         var values: KeyedEncodingContainer<CodingKeys> = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(status, forKey: .status)
         try values.encode(context, forKey: .context)
+        try values.encode(estimatedSeconds, forKey: .estimatedSeconds)
+        try values.encode(activeCount, forKey: .activeCount)
+        try values.encode(waitingCount, forKey: .waitingCount)
         try values.encode(notice, forKey: .notice)
         try values.encode(pendingCount, forKey: .pendingCount)
     }
@@ -64,26 +79,28 @@ struct WorkLedger: Codable {
     private(set) var presentation: PlayPresentation = .idle
     private var completed: WorkContext?
     private(set) var completionNotices: [CompletionNotice] = []
+    private var visibleCompletion: CompletionNotice?
 
-    var update: GameUpdate? {
-        guard let context: WorkContext = current else { return nil }
-        return GameUpdate(context: context, notice: tasks.isEmpty ? completionNotices.last : nil, pendingCount: tasks.isEmpty ? completionNotices.count : 0)
+    enum CodingKeys: String, CodingKey { case tasks, presentation, completed, completionNotices }
+
+    var update: GameUpdate {
+        let working: [WorkContext] = tasks.filter({ $0.state == .working })
+        let waitingCount: Int = tasks.filter({ $0.state == .waiting }).count
+        let status: WorkStatus = waitingCount > 0 ? .attention : !working.isEmpty ? .working : completionNotices.isEmpty ? .idle : .ready
+        return GameUpdate(status: status, context: current, estimatedSeconds: working.compactMap({ $0.seconds }).max(), activeCount: tasks.count, waitingCount: waitingCount, notice: tasks.isEmpty ? completionNotices.last : nil, pendingCount: tasks.isEmpty ? completionNotices.count : 0)
     }
 
     var current: WorkContext? {
-        let active: [WorkContext] = tasks.filter({ $0.state == .working })
-        guard var context: WorkContext = active.last else {
-            if let task: WorkContext = tasks.last { return task }
-            if let completed { return completed }
-            return completionNotices.last.map({ WorkContext(session: $0.session, turn: $0.turn, seconds: nil, state: .finished) })
-        }
-        context.seconds = active.compactMap({ $0.seconds }).max()
-        return context
+        if let active: WorkContext = tasks.last(where: { $0.state == .working }) { return active }
+        if let task: WorkContext = tasks.last { return task }
+        guard let completed, completionNotices.contains(CompletionNotice(session: completed.session, turn: completed.turn)) else { return nil }
+        return completed
     }
     private var needsAttention: Bool { tasks.contains(where: { $0.state == .waiting }) }
 
     mutating func start(_ session: String, _ turn: String) -> PresentationChange {
         if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return .none }
+        visibleCompletion = nil
         completionNotices.removeAll(where: { $0.session == session })
         if completed?.session == session { completed = nil }
         tasks.removeAll(where: { $0.session == session })
@@ -142,15 +159,11 @@ struct WorkLedger: Codable {
     mutating func cancel(_ session: String, _ turn: String) -> PresentationChange {
         guard remove(session, turn) != nil else { return .none }
         if tasks.isEmpty {
-            if presentation == .playing && !completionNotices.isEmpty {
-                presentation = .ready
-                return .refresh
-            }
-            let change: PresentationChange = presentation == .playing ? .hide : .none
-            presentation = .idle
-            return change
+            presentation = completionNotices.isEmpty ? .idle : .ready
+            return .refresh
         }
-        return continueRemainingWork()
+        if presentation == .attention && !needsAttention { presentation = .playing }
+        return .refresh
     }
 
     private mutating func continueRemainingWork() -> PresentationChange {
@@ -163,17 +176,30 @@ struct WorkLedger: Codable {
 
     mutating func dismiss() { presentation = tasks.isEmpty ? .idle : .dismissed }
 
-    /** Acknowledge only notices the user has seen; later completions remain pending. */
-    mutating func acknowledgeCompletion(_ session: String, _ turn: String) {
-        guard let index: Int = completionNotices.firstIndex(of: CompletionNotice(session: session, turn: turn)) else { return }
-        completionNotices.removeFirst(index + 1)
+    /** Record a receipt only after the native owner confirms the eligible notice was visible. */
+    mutating func confirmCompletionVisible(_ session: String, _ turn: String) {
+        let notice: CompletionNotice = CompletionNotice(session: session, turn: turn)
+        guard tasks.isEmpty, completionNotices.last == notice else { return }
+        visibleCompletion = notice
     }
 
-    mutating func acknowledgeAllCompletions() { completionNotices.removeAll() }
+    /** Acknowledge a confirmed visible boundary without clearing held or later notices. */
+    mutating func acknowledgeVisibleCompletion(_ session: String, _ turn: String) {
+        let notice: CompletionNotice = CompletionNotice(session: session, turn: turn)
+        guard tasks.isEmpty, visibleCompletion == notice, let index: Int = completionNotices.firstIndex(of: notice) else { return }
+        completionNotices.removeFirst(index + 1)
+        visibleCompletion = nil
+        if completionNotices.isEmpty { completed = nil }
+    }
+
+    mutating func acknowledgeVisibleCompletions() {
+        guard let visibleCompletion else { return }
+        acknowledgeVisibleCompletion(visibleCompletion.session, visibleCompletion.turn)
+    }
 
     mutating func present() -> PresentationChange {
-        guard current != nil, !needsAttention else { return .none }
-        presentation = current?.state == .finished ? .ready : .playing
+        guard current != nil || !completionNotices.isEmpty, !needsAttention else { return .none }
+        presentation = tasks.isEmpty ? completionNotices.isEmpty ? .idle : .ready : .playing
         return .open
     }
 
@@ -187,6 +213,7 @@ struct WorkLedger: Codable {
         tasks.removeAll()
         completed = nil
         completionNotices.removeAll()
+        visibleCompletion = nil
         presentation = .idle
     }
 }

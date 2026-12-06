@@ -58,5 +58,8 @@ struct OpeningGate: Codable {
 
     mutating func prepareForRelaunch() { resetCountdown() }
 
+    /** A missing host pauses the invitation without changing task-scoped choices. */
+    mutating func deferForRouting() { resetCountdown() }
+
     private mutating func resetCountdown() { countdownTask = nil; deadline = nil }
 }

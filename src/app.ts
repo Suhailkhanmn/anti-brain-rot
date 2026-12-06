@@ -1,25 +1,30 @@
 import { gameForEstimate, gameKinds, makeLights, makeMath, makePairs, makeSequence, makeSudoku, memoryDeck, sudokuCandidates, toggleLights, type GameKind, type MathPuzzle, type PairPuzzle, type SequencePuzzle, type SudokuPuzzle } from "./games";
 import { themes, parseThemeSelection, type ThemeSelection } from "./themes";
-import { makeThought, type ThoughtQuestion } from "./thoughts";
-import { answerQuiz, drawQuiz, parseQuizDeck, parseQuizRound, questionForRound, type ChoiceIndex, type QuizDeck, type QuizDraw, type QuizQuestion, type QuizRound } from "./quiz";
+import { makeThought } from "./thoughts";
+import { answerQuiz, drawQuiz, parseQuizDeck, questionForRound, type ChoiceIndex, type QuizDeck, type QuizDraw, type QuizQuestion } from "./quiz";
+import { parseGameKind, parseGameMode, parseRound, type GameMode, type RoundState } from "./round-state";
+import { parseWorkUpdate, workLabel, type CompletionNotice, type GameUpdate } from "./work-state";
 import { localDay, parseStreak, recentDays, recordDay, streakSummary, type StreakLedger, type StreakSummary } from "./streaks";
 
 type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "ready-visible" | "open-source" | "toggle-video"; detail?: string; session?: string; turn?: string };
-type WorkContext = { session: string; turn: string; seconds: number | null; state: "working" | "waiting" | "finished" };
-type CompletionNotice = { session: string; turn: string };
-type GameUpdate = { context: WorkContext; notice: CompletionNotice | null; pendingCount: number };
-type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void; setDisplayMode: (mode: "single" | "companion") => void; setVideoVisible: (visible: boolean) => void } };
-type RoundState = { kind: GameKind; sequence: SequencePuzzle | null; memory: number[]; matched: number[]; lights: boolean[]; sudoku: SudokuPuzzle | null; entries: number[]; solved: boolean; math: MathPuzzle | null; pairs: PairPuzzle | null; thought: ThoughtQuestion | null; thoughtRevealed: boolean; quiz: QuizRound | null };
-type GameMode = "auto" | GameKind;
+type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void; setDisplayMode: (mode: "single" | "companion") => void; setVideoVisible: (visible: boolean) => void; setSurfaceVisible: (visible: boolean) => void } };
+type RecoveryScreen = { title: string; description: string; actionLabel: string; action: () => void; backLabel: string; back: () => void };
+type StoredValue<T> = { key: string; label: string; parse: (raw: string | null) => T; accept: (value: T) => void; resetLabel: string; reset: () => void; back: () => void };
+type Preference<T> = { key: string; label: string; parse: (raw: string | null) => T; fresh: T; encode: (value: T) => string; apply: (value: T) => void; resetLabel: string; next: () => void };
+type StorageChange = { key: string; value: string };
+type RoundCreation = { round: RoundState; deck: QuizDeck | null };
 type ColorMode = "playful" | "quiet";
 const nativeWindow: NativeWindow = window as NativeWindow;
 const root: HTMLElement = document.querySelector<HTMLElement>("#app")!;
-let context: WorkContext = { session: "", turn: "", seconds: null, state: "working" };
-let completionNotice: CompletionNotice | null = null;
-let pendingCount: number = 0;
+let workUpdate: GameUpdate | null = null;
+let initialization: "checking" | "ready" = "checking";
+let readinessAnnounced: boolean = false;
+let recovery: RecoveryScreen | null = null;
 let round: RoundState | null = null;
 let quizDeck: QuizDeck = parseQuizDeck(null);
 let videoVisible: boolean = true;
+let surfaceVisible: boolean = false;
+let receiptedReady: string | null = null;
 let displayMode: "single" | "companion" = "single";
 let revealed: number[] = [];
 let selected: number | null = null;
@@ -81,24 +86,94 @@ function syncVideoToggle(): void {
   control.setAttribute("aria-label", videoVisible ? "Hide video" : "Show video");
 }
 
-function restoreQuizDeck(): void {
-  try {
-    quizDeck = parseQuizDeck(localStorage.getItem("interlude.quizDeck"));
-    native({ action: "ready" });
-  } catch (error: unknown) {
-    const detail: string = error instanceof Error ? error.message : "The saved question order could not be read.";
-    native({ action: "error", detail });
-    root.classList.add("recovering");
-    const recovery: HTMLElement = element("main", "theme-recovery", "");
-    recovery.append(element("h1", "title", "Your question order couldn’t load."), element("p", "description", "Reset the question order to continue. Your saved answers and streak will stay."), button("Reset question order", "next", (): void => {
-      const fresh: QuizDeck = parseQuizDeck(null);
-      localStorage.setItem("interlude.quizDeck", JSON.stringify(fresh));
-      quizDeck = fresh;
-      root.classList.remove("recovering");
-      native({ action: "ready" });
-    }));
-    root.replaceChildren(recovery);
+function reportStorageError(error: unknown): void {
+  native({ action: "error", detail: error instanceof Error ? error.message : "Local storage failed." });
+}
+
+function showRecovery(screen: RecoveryScreen): void {
+  recovery = screen;
+  document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
+  root.classList.add("recovering");
+  const content: HTMLElement = element("main", "theme-recovery", "");
+  content.append(element("h1", "title", screen.title), element("p", "description", screen.description), button(screen.actionLabel, "next", screen.action), button(screen.backLabel, "back", screen.back));
+  root.replaceChildren(content);
+  content.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+}
+
+function clearRecovery(): void {
+  recovery = null;
+  root.classList.remove("recovering");
+}
+
+function backToCodex(): void { native({ action: "dismiss" }); }
+
+function backToActivity(): void {
+  clearRecovery();
+  if (round !== null) render(); else backToCodex();
+}
+
+/** A denied read never offers an overwrite; invalid readable data has an explicit scoped repair. */
+function readStored<T>(stored: StoredValue<T>): void {
+  let raw: string | null;
+  try { raw = localStorage.getItem(stored.key); }
+  catch (error: unknown) {
+    reportStorageError(error);
+    showRecovery({ title: `${stored.label} couldn’t be read.`, description: "Your saved data has not been changed. Retry when storage is available.", actionLabel: "Retry read", action: (): void => readStored(stored), backLabel: round === null ? "Back to Codex" : "Back to current activity", back: stored.back });
+    return;
   }
+  let value: T;
+  try { value = stored.parse(raw); }
+  catch (error: unknown) {
+    reportStorageError(error);
+    showRecovery({ title: `${stored.label} couldn’t load.`, description: "Repair only this saved item to continue. Your other games, preferences and streak will stay.", actionLabel: stored.resetLabel, action: stored.reset, backLabel: round === null ? "Back to Codex" : "Back to current activity", back: stored.back });
+    return;
+  }
+  clearRecovery();
+  stored.accept(value);
+}
+
+/** Snapshot every owned key before writing; roll back a partial multi-key operation. */
+function writeChanges(changes: readonly StorageChange[]): void {
+  const previous: (string | null)[] = changes.map((change: StorageChange): string | null => localStorage.getItem(change.key));
+  let written: number = 0;
+  try {
+    for (const change of changes) { localStorage.setItem(change.key, change.value); written += 1; }
+  } catch (error: unknown) {
+    try {
+      for (let index: number = written - 1; index >= 0; index -= 1) {
+        const key: string = changes[index]!.key;
+        const value: string | null = previous[index]!;
+        if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+      }
+    } catch (rollbackError: unknown) { throw new Error("Saving failed and the previous values could not all be restored. Retry after storage is available.", { cause: rollbackError }); }
+    throw error;
+  }
+}
+
+function persistChanges(changes: readonly StorageChange[], label: string, accept: () => void, back: () => void): void {
+  try { writeChanges(changes); }
+  catch (error: unknown) {
+    reportStorageError(error);
+    showRecovery({ title: `${label} couldn’t be saved.`, description: "Retry when storage is available. The new choice has not been applied.", actionLabel: "Retry saving", action: (): void => persistChanges(changes, label, accept, back), backLabel: round === null ? "Back to Codex" : "Back to current activity", back });
+    return;
+  }
+  clearRecovery();
+  accept();
+}
+
+function restorePreference<T>(preference: Preference<T>): void {
+  const accept: (value: T) => void = (value: T): void => { preference.apply(value); preference.next(); };
+  readStored({ key: preference.key, label: preference.label, parse: preference.parse, accept, resetLabel: preference.resetLabel, reset: (): void => persistChanges([{ key: preference.key, value: preference.encode(preference.fresh) }], preference.label, (): void => accept(preference.fresh), backToCodex), back: backToCodex });
+}
+
+function restoreQuizDeck(): void {
+  restorePreference({ key: "interlude.quizDeck", label: "Your question order", parse: parseQuizDeck, fresh: parseQuizDeck(null), encode: (value: QuizDeck): string => JSON.stringify(value), apply: (value: QuizDeck): void => { quizDeck = value; }, resetLabel: "Reset question order", next: finishInitialization });
+}
+
+function finishInitialization(): void {
+  initialization = "ready";
+  if (!readinessAnnounced) { readinessAnnounced = true; native({ action: "ready" }); }
+  if (workUpdate !== null && recovery === null && round === null) openRound();
 }
 
 function native(message: NativeMessage): void {
@@ -124,36 +199,12 @@ function applyTheme(selection: ThemeSelection): void {
   else document.documentElement.dataset.theme = selection;
 }
 
-function restoreTheme(): "ready" | "needs-reset" {
-  try {
-    selectedTheme = parseThemeSelection(localStorage.getItem("interlude.theme"));
-    applyTheme(selectedTheme);
-    return "ready";
-  } catch (error: unknown) {
-    const detail: string = error instanceof Error ? error.message : "The saved theme could not be read.";
-    native({ action: "error", detail });
-    const recovery: HTMLElement = element("main", "theme-recovery", "");
-    recovery.append(element("h1", "title", "Choose a theme to continue."), element("p", "description", detail), button("Use System theme", "next", (): void => {
-      chooseTheme("system");
-      root.classList.remove("recovering");
-      restoreColorMode();
-      restoreQuizDeck();
-    }), button("Back to Codex", "back", (): void => native({ action: "dismiss" })));
-    root.classList.add("recovering");
-    root.replaceChildren(recovery);
-    return "needs-reset";
-  }
+function restoreTheme(): void {
+  restorePreference({ key: "interlude.theme", label: "Your theme", parse: parseThemeSelection, fresh: "system" as ThemeSelection, encode: (value: ThemeSelection): string => value, apply: (value: ThemeSelection): void => { selectedTheme = value; applyTheme(value); }, resetLabel: "Use System theme", next: restoreColorMode });
 }
 
 function chooseTheme(selection: ThemeSelection): void {
-  selectedTheme = selection;
-  applyTheme(selection);
-  try { localStorage.setItem("interlude.theme", selection); }
-  catch (error: unknown) {
-    lastStorageError = "Your theme couldn’t be saved on this Mac.";
-    native({ action: "error", detail: error instanceof Error ? error.message : "Theme could not be saved" });
-  }
-  syncWorkState();
+  persistChanges([{ key: "interlude.theme", value: selection }], "Your theme", (): void => { selectedTheme = selection; applyTheme(selection); render(); }, backToActivity);
 }
 
 function themePicker(): HTMLLabelElement {
@@ -178,39 +229,37 @@ function themePicker(): HTMLLabelElement {
   return label;
 }
 
+function parseColorMode(value: string | null): ColorMode {
+  if (value !== null && value !== "playful" && value !== "quiet") throw new Error("The saved color preference is invalid.");
+  return value === null ? "playful" : value;
+}
+
 function restoreColorMode(): void {
-  const stored: string | null = localStorage.getItem("interlude.colorMode");
-  if (stored !== null && stored !== "playful" && stored !== "quiet") throw new Error("The saved color preference is invalid.");
-  colorMode = stored === null ? "playful" : stored;
-  document.documentElement.dataset.colors = colorMode;
+  restorePreference({ key: "interlude.colorMode", label: "Your colour preference", parse: parseColorMode, fresh: "playful" as ColorMode, encode: (value: ColorMode): string => value, apply: (value: ColorMode): void => { colorMode = value; document.documentElement.dataset.colors = value; }, resetLabel: "Use standard colours", next: restoreQuizDeck });
 }
 
 function toggleColorMode(): void {
-  colorMode = colorMode === "playful" ? "quiet" : "playful";
-  document.documentElement.dataset.colors = colorMode;
-  try { localStorage.setItem("interlude.colorMode", colorMode); }
-  catch (error: unknown) {
-    lastStorageError = "Color preference couldn’t be saved on this Mac.";
-    native({ action: "error", detail: error instanceof Error ? error.message : "Color preference could not be saved" });
-  }
-  document.querySelector(".tone-toggle")?.setAttribute("aria-pressed", String(colorMode === "quiet"));
+  const next: ColorMode = colorMode === "playful" ? "quiet" : "playful";
+  persistChanges([{ key: "interlude.colorMode", value: next }], "Your colour preference", (): void => { colorMode = next; document.documentElement.dataset.colors = next; document.querySelector(".tone-toggle")?.setAttribute("aria-pressed", String(next === "quiet")); render(); }, backToActivity);
 }
 
 function focusedControl(): string | null {
   const active: Element | null = document.activeElement;
-  if (!(active instanceof HTMLButtonElement)) return null;
+  if (!(active instanceof HTMLElement)) return null;
+  const activity: string | null = active.getAttribute("data-activity");
+  if (activity !== null && gameKinds.includes(activity as GameKind)) return `[data-activity="${activity}"]`;
   for (const attribute of ["data-card", "data-light", "data-cell", "data-key", "data-choice", "data-pair"]) {
     const value: string | null = active.getAttribute(attribute);
     if (value !== null && /^-?\d+$/.test(value)) return `[${attribute}="${value}"]`;
   }
-  for (const name of ["back", "skip", "tone-toggle", "next"]) if (active.classList.contains(name)) return `.${name}`;
+  for (const name of ["back", "skip", "tone-toggle", "next", "settings-button", "streak-button", "video-toggle", "theme-choice", "fullscreen-toggle", "keep-playing", "switch-ready"]) if (active.classList.contains(name)) return `.${name}`;
   return null;
 }
 
 function restoreFocus(selector: string | null): void {
   if (selector === null) return;
-  const control: HTMLButtonElement | null = document.querySelector(selector);
-  if (control && !control.disabled) control.focus({ preventScroll: true });
+  const control: HTMLElement | null = document.querySelector(selector);
+  if (control && !control.hasAttribute("disabled")) control.focus({ preventScroll: true });
 }
 
 function save(): void {
@@ -228,46 +277,42 @@ function save(): void {
   }
 }
 
-function readSavedRound(kind: GameKind): RoundState | null {
-  const raw: string | null = localStorage.getItem(`interlude.round.${kind}`);
-  if (raw === null) return null;
-  const value: unknown = JSON.parse(raw);
-  if (!value || typeof value !== "object") throw new Error("Saved puzzle is invalid.");
-  const saved: Partial<RoundState> = value;
-  if (saved.kind !== kind || typeof saved.solved !== "boolean" || !Array.isArray(saved.entries) || !Array.isArray(saved.memory) || !Array.isArray(saved.matched) || !Array.isArray(saved.lights)) throw new Error("Saved puzzle is incomplete.");
-  if (saved.kind === "sequence" && (!saved.sequence || !Array.isArray(saved.sequence.values) || !Array.isArray(saved.sequence.choices) || !Number.isFinite(saved.sequence.answer))) throw new Error("Saved sequence is invalid.");
-  if (saved.kind === "memory" && (saved.memory.length !== 12 || saved.matched.some((index: number): boolean => !Number.isInteger(index) || index < 0 || index >= 12))) throw new Error("Saved memory grid is invalid.");
-  if (saved.kind === "lights" && (saved.lights.length !== 9 || saved.lights.some((value: boolean): boolean => typeof value !== "boolean"))) throw new Error("Saved lights grid is invalid.");
-  if (saved.kind === "sudoku" && (!saved.sudoku || saved.sudoku.clues.length !== 16 || saved.sudoku.solution.length !== 16 || saved.entries.length !== 16 || saved.entries.some((entry: number): boolean => !Number.isInteger(entry) || entry < 0 || entry > 4))) throw new Error("Saved sudoku is invalid.");
-  if (saved.kind === "math" && (!saved.math || typeof saved.math.expression !== "string" || typeof saved.math.explanation !== "string" || !Number.isInteger(saved.math.answer) || !Array.isArray(saved.math.choices) || saved.math.choices.length !== 4 || new Set(saved.math.choices).size !== 4 || !saved.math.choices.every(Number.isInteger) || !saved.math.choices.includes(saved.math.answer))) throw new Error("Saved maths puzzle is invalid.");
-  if (saved.kind === "pairs" && (!saved.pairs || !Array.isArray(saved.pairs.values) || saved.pairs.values.length !== 6 || !saved.pairs.values.every(Number.isInteger) || !Number.isInteger(saved.pairs.target) || saved.entries.length > 2 || saved.entries.some((entry: number): boolean => !Number.isInteger(entry) || entry < 0 || entry > 5))) throw new Error("Saved number pairs are invalid.");
-  if (saved.kind === "thought" && (!saved.thought || typeof saved.thought.id !== "string" || typeof saved.thought.question !== "string" || typeof saved.thought.angle !== "string" || typeof saved.thoughtRevealed !== "boolean")) throw new Error("Saved thought question is invalid.");
-  const quiz: QuizRound | null = saved.kind === "quiz" ? parseQuizRound(saved.quiz) : null;
-  if (quiz !== null && saved.solved !== (quiz.selected !== null)) throw new Error("The saved quiz answer and completion disagree.");
-  return { ...saved, quiz, math: saved.math ?? null, pairs: saved.pairs ?? null, thought: saved.thought ?? null, thoughtRevealed: saved.thoughtRevealed ?? false } as RoundState;
+function resetRoundInteraction(): void {
+  generation += 1;
+  if (mismatchTimer !== null) clearTimeout(mismatchTimer);
+  mismatchTimer = null;
+  revealed = []; selected = null;
 }
 
-function createRound(): void {
-  generation += 1;
-  if (mismatchTimer) clearTimeout(mismatchTimer);
-  revealed = [];
-  selected = null;
-  const previousThought: string | null = round?.thought?.id ?? null;
-  const kind: GameKind = gameMode === "auto" ? gameForEstimate(context.seconds, round?.kind ?? null) : gameMode;
+function makeRound(kind: GameKind): RoundCreation {
   const sudoku: SudokuPuzzle | null = kind === "sudoku" ? makeSudoku() : null;
   const draw: QuizDraw | null = kind === "quiz" ? drawQuiz(quizDeck, Math.random()) : null;
-  if (draw) quizDeck = draw.deck;
-  round = { kind, sequence: kind === "sequence" ? makeSequence() : null, memory: kind === "memory" ? memoryDeck() : [], matched: [], lights: kind === "lights" ? makeLights() : [], sudoku, entries: sudoku ? [...sudoku.clues] : [], solved: false, math: kind === "math" ? makeMath(context.seconds) : null, pairs: kind === "pairs" ? makePairs() : null, thought: kind === "thought" ? makeThought(previousThought) : null, thoughtRevealed: false, quiz: draw?.round ?? null };
-  save();
-  if (draw) {
-    try { localStorage.setItem("interlude.quizDeck", JSON.stringify(quizDeck)); }
-    catch (error: unknown) { lastStorageError = "Your question order couldn’t be saved."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); }
-  }
+  return { round: { kind, sequence: kind === "sequence" ? makeSequence() : null, memory: kind === "memory" ? memoryDeck() : [], matched: [], lights: kind === "lights" ? makeLights() : [], sudoku, entries: sudoku ? [...sudoku.clues] : [], solved: false, math: kind === "math" ? makeMath(workUpdate?.estimatedSeconds ?? null) : null, pairs: kind === "pairs" ? makePairs() : null, thought: kind === "thought" ? makeThought(round?.thought?.id ?? null) : null, thoughtRevealed: false, quiz: draw?.round ?? null }, deck: draw?.deck ?? null };
+}
+
+function applyRound(next: RoundState, mode: GameMode): void {
+  resetRoundInteraction();
+  round = next; gameMode = mode; lastStorageError = null;
+  render();
+}
+
+function replaceRound(kind: GameKind, mode: GameMode, back: () => void): void {
+  const creation: RoundCreation = makeRound(kind);
+  const changes: StorageChange[] = [{ key: `interlude.round.${kind}`, value: JSON.stringify(creation.round) }, { key: "interlude.activeKind", value: kind }, { key: "interlude.activity", value: mode }];
+  if (creation.deck !== null) changes.push({ key: "interlude.quizDeck", value: JSON.stringify(creation.deck) });
+  persistChanges(changes, "Your new activity", (): void => { if (creation.deck !== null) quizDeck = creation.deck; applyRound(creation.round, mode); }, back);
+}
+
+function loadRound(kind: GameKind, mode: GameMode, back: () => void): void {
+  readStored({ key: `interlude.round.${kind}`, label: `Your saved ${gameNames[kind]}`, parse: (raw: string | null): RoundState | null => parseRound(raw, kind), accept: (saved: RoundState | null): void => {
+    if (saved === null) { replaceRound(kind, mode, back); return; }
+    persistChanges([{ key: "interlude.activeKind", value: kind }, { key: "interlude.activity", value: mode }], "Your activity choice", (): void => applyRound(saved, mode), back);
+  }, resetLabel: `Start fresh ${gameNames[kind]}`, reset: (): void => replaceRound(kind, mode, back), back });
 }
 
 function nextRound(): void {
-  createRound();
-  render();
+  if (round === null || recovery !== null) return;
+  replaceRound(round.kind, gameMode, backToActivity);
 }
 
 function renderQuiz(board: HTMLElement): void {
@@ -300,26 +345,10 @@ function renderQuiz(board: HTMLElement): void {
 }
 
 function openRound(): void {
-  generation += 1;
-  if (mismatchTimer) clearTimeout(mismatchTimer);
-  revealed = [];
-  selected = null;
-  try {
-    const stored: string | null = localStorage.getItem("interlude.activity");
-    if (stored !== null && stored !== "auto" && !gameKinds.includes(stored as GameKind)) throw new Error("The saved activity is invalid.");
-    gameMode = stored === null ? "quiz" : stored as GameMode;
-    const activeKind: string | null = localStorage.getItem("interlude.activeKind");
-    const kind: GameKind = gameMode === "auto" ? activeKind !== null && gameKinds.includes(activeKind as GameKind) ? activeKind as GameKind : gameForEstimate(context.seconds, null) : gameMode;
-    round = readSavedRound(kind);
-  }
-  catch (error: unknown) {
-    round = null;
-    native({ action: "error", detail: error instanceof Error ? error.message : "Saved puzzle failed" });
-    root.replaceChildren(element("main", "fatal-error", "Your saved puzzle couldn’t be opened. You can start a fresh one."), button("Start a fresh puzzle", "next", nextRound), button("Back to Codex", "back", (): void => native({ action: "dismiss" })));
-    return;
-  }
-  if (!round) createRound();
-  render();
+  restorePreference({ key: "interlude.activity", label: "Your activity choice", parse: parseGameMode, fresh: "quiz" as GameMode, encode: (value: GameMode): string => value, apply: (value: GameMode): void => { gameMode = value; }, resetLabel: "Use Quiz", next: (): void => {
+    if (gameMode !== "auto") { loadRound(gameMode, gameMode, backToCodex); return; }
+    restorePreference({ key: "interlude.activeKind", label: "Your last activity", parse: (raw: string | null): GameKind | null => raw === null ? null : parseGameKind(raw), fresh: "quiz" as GameKind | null, encode: (value: GameKind | null): string => value ?? "quiz", apply: (value: GameKind | null): void => { const kind: GameKind = value ?? gameForEstimate(workUpdate?.estimatedSeconds ?? null, null); loadRound(kind, "auto", backToCodex); }, resetLabel: "Use saved Quiz", next: (): void => {} });
+  } });
 }
 
 function complete(): void {
@@ -337,17 +366,21 @@ function feedback(message: string): void {
 }
 
 function estimateText(): string {
-  if (context.state === "finished") return "";
-  if (context.seconds === null) return "";
-  if (context.seconds < 120) return `~${Math.max(10, Math.round(context.seconds / 10) * 10)} sec`;
-  return `~${Math.max(1, Math.round(context.seconds / 60))} min`;
+  const seconds: number | null = workUpdate?.estimatedSeconds ?? null;
+  if (seconds === null) return "";
+  if (seconds < 120) return `~${Math.max(10, Math.round(seconds / 10) * 10)} sec`;
+  return `~${Math.max(1, Math.round(seconds / 60))} min`;
 }
 
 function syncWorkState(): void {
-  const finished: boolean = context.state === "finished";
+  const finished: boolean = workUpdate?.status === "ready";
+  const completionNotice: CompletionNotice | null = workUpdate?.notice ?? null;
+  const pendingCount: number = workUpdate?.pendingCount ?? 0;
   const readyKey: string | null = completionNotice === null ? null : `${completionNotice.session}:${completionNotice.turn}`;
   const label: HTMLElement | null = document.querySelector(".work-label");
-  if (label) label.textContent = finished ? "Codex is ready" : context.state === "waiting" ? "Codex needs you" : "Codex is working";
+  if (label) label.textContent = workLabel(workUpdate?.status ?? "idle");
+  const workStatus: HTMLElement | null = document.querySelector(".work-status");
+  if (workStatus) workStatus.dataset.status = workUpdate?.status ?? "idle";
   document.querySelector(".work-status")?.classList.toggle("finished", finished);
   const estimate: HTMLElement | null = document.querySelector(".estimate");
   if (estimate) estimate.textContent = estimateText();
@@ -364,11 +397,15 @@ function syncWorkState(): void {
   if (show && announcedReady !== readyKey) {
     prompt.classList.add("arrived");
     announcedReady = readyKey;
-    if (completionNotice !== null) native({ action: "ready-visible", session: completionNotice.session, turn: completionNotice.turn });
+  }
+  if (show && surfaceVisible && receiptedReady !== readyKey && completionNotice !== null) {
+    receiptedReady = readyKey;
+    native({ action: "ready-visible", session: completionNotice.session, turn: completionNotice.turn });
   }
 }
 
 function keepPlaying(): void {
+  const completionNotice: CompletionNotice | null = workUpdate?.notice ?? null;
   if (completionNotice === null) return;
   dismissedReady = `${completionNotice.session}:${completionNotice.turn}`;
   native({ action: "acknowledge-ready", session: completionNotice.session, turn: completionNotice.turn });
@@ -390,24 +427,6 @@ function readyPrompt(): HTMLElement {
   prompt.append(copy, actions);
   slot.append(prompt);
   return slot;
-}
-
-function validateContext(value: unknown): WorkContext {
-  if (!value || typeof value !== "object") throw new Error("The Codex work signal is missing.");
-  const input: Partial<WorkContext> = value;
-  if (typeof input.session !== "string" || typeof input.turn !== "string" || !["working", "waiting", "finished"].includes(String(input.state)) || !(input.seconds === null || (typeof input.seconds === "number" && Number.isInteger(input.seconds) && input.seconds >= 5 && input.seconds <= 14400))) throw new Error("The Codex work signal has an invalid duration or state.");
-  return input as WorkContext;
-}
-
-function validateUpdate(value: unknown): GameUpdate {
-  if (!value || typeof value !== "object") throw new Error("The Codex update is missing.");
-  const input: Partial<GameUpdate> = value;
-  const next: WorkContext = validateContext(input.context);
-  if (typeof input.pendingCount !== "number" || !Number.isInteger(input.pendingCount) || input.pendingCount < 0) throw new Error("The completion count is invalid.");
-  if (input.notice !== null && (!input.notice || typeof input.notice !== "object" || typeof input.notice.session !== "string" || typeof input.notice.turn !== "string")) throw new Error("The completion notice is invalid.");
-  if ((input.notice === null) !== (input.pendingCount === 0)) throw new Error("The completion notice and count disagree.");
-  if (input.notice !== null && next.state !== "finished") throw new Error("Codex is still working; a ready notice cannot be shown yet.");
-  return { context: next, notice: input.notice, pendingCount: input.pendingCount };
 }
 
 function renderSequence(board: HTMLElement): void {
@@ -449,8 +468,8 @@ function flipCard(index: number): void {
     if (round.memory[revealed[0]!] === round.memory[revealed[1]!]) {
       round.matched.push(...revealed);
       revealed = [];
-      save();
       if (round.matched.length === round.memory.length) { complete(); return; }
+      save();
     } else {
       const captured: number = generation;
       mismatchTimer = setTimeout((): void => { if (captured !== generation) return; revealed = []; render(); }, 1000);
@@ -491,9 +510,8 @@ function renderLights(board: HTMLElement): void {
     const light: HTMLButtonElement = button("", `light${on ? " on" : ""}`, (): void => {
       if (!round) return;
       round.lights = toggleLights(round.lights, index);
-      save();
       if (round.lights.every((value: boolean): boolean => !value)) complete();
-      else { render(); document.querySelector<HTMLButtonElement>(`[data-light="${index}"]`)?.focus(); }
+      else { save(); render(); document.querySelector<HTMLButtonElement>(`[data-light="${index}"]`)?.focus(); }
     });
     light.dataset.light = String(index);
     light.setAttribute("aria-label", `Row ${Math.floor(index / 3) + 1}, column ${index % 3 + 1}, ${on ? "on" : "off"}`);
@@ -512,9 +530,8 @@ function enterSudoku(value: number): void {
     return;
   }
   round.entries[selected] = value;
-  save();
   if (round.entries.every((entry: number, index: number): boolean => entry === round!.sudoku!.solution[index])) complete();
-  else { render(); document.querySelector<HTMLButtonElement>(`[data-cell="${selected}"]`)?.focus({ preventScroll: true }); }
+  else { save(); render(); document.querySelector<HTMLButtonElement>(`[data-cell="${selected}"]`)?.focus({ preventScroll: true }); }
 }
 
 function renderSudoku(board: HTMLElement): void {
@@ -594,6 +611,7 @@ function renderThought(board: HTMLElement): void {
 function openSheet(title: string): HTMLDialogElement {
   document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
   const opener: Element | null = document.activeElement;
+  const openerSelector: string | null = focusedControl();
   const sheet: HTMLDialogElement = element("dialog", "sheet", "");
   const header: HTMLElement = element("div", "sheet-header", "");
   const heading: HTMLElement = element("h2", "sheet-title", title);
@@ -603,7 +621,7 @@ function openSheet(title: string): HTMLDialogElement {
   header.append(heading, close);
   sheet.append(header);
   sheet.setAttribute("aria-labelledby", heading.id);
-  sheet.addEventListener("close", (): void => { sheet.remove(); if (opener instanceof HTMLElement && opener.isConnected) opener.focus(); });
+  sheet.addEventListener("close", (): void => { sheet.remove(); if (openerSelector !== null) restoreFocus(openerSelector); else if (opener instanceof HTMLButtonElement && opener.isConnected) opener.focus(); else restoreFocus(".settings-button"); });
   sheet.addEventListener("click", (event: MouseEvent): void => { if (event.target === sheet) { const box: DOMRect = sheet.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) sheet.close(); } });
   document.body.append(sheet);
   return sheet;
@@ -649,32 +667,14 @@ function showStreak(): void {
   sheet.showModal();
 }
 
-function saveActivity(mode: GameMode): void {
-  try { localStorage.setItem("interlude.activity", mode); }
-  catch (error: unknown) { lastStorageError = "Your activity choice couldn’t be saved."; native({ action: "error", detail: error instanceof Error ? error.message : lastStorageError }); }
-}
-
 function chooseGame(mode: GameMode): void {
-  if (mode !== "auto" && round?.kind === mode) { gameMode = mode; saveActivity(mode); if (lastStorageError) feedback(lastStorageError); return; }
-  try {
-    const saved: RoundState | null = mode === "auto" ? null : readSavedRound(mode);
-    gameMode = mode;
-    generation += 1;
-    if (mismatchTimer) clearTimeout(mismatchTimer);
-    revealed = []; selected = null;
-    if (saved !== null) { round = saved; save(); } else createRound();
-    saveActivity(mode);
-    render();
-  } catch (error: unknown) {
-    const detail: string = error instanceof Error ? error.message : "The saved activity is invalid.";
-    native({ action: "error", detail });
-    const recovery: HTMLElement = element("main", "theme-recovery", "");
-    recovery.append(element("h1", "title", "That saved activity couldn’t open."), element("p", "description", "Start a fresh one to replace its saved round. Your other games and streak will stay."), button(mode === "auto" ? "Start a fresh game" : `Start fresh ${gameNames[mode]}`, "next", (): void => {
-      root.classList.remove("recovering");
-      gameMode = mode; createRound(); saveActivity(mode); render();
-    }), button("Back to current activity", "back", (): void => { root.classList.remove("recovering"); render(); }));
-    root.classList.add("recovering"); root.replaceChildren(recovery);
+  if (recovery !== null) return;
+  const kind: GameKind = mode === "auto" ? gameForEstimate(workUpdate?.estimatedSeconds ?? null, round?.kind ?? null) : mode;
+  if (round?.kind === kind) {
+    persistChanges([{ key: "interlude.activity", value: mode }], "Your activity choice", (): void => { gameMode = mode; }, backToActivity);
+    return;
   }
+  loadRound(kind, mode, backToActivity);
 }
 
 function activityNavigation(): HTMLElement {
@@ -703,7 +703,7 @@ function showGames(): void {
 }
 
 function render(): void {
-  if (!round) return;
+  if (!round || recovery !== null) return;
   const focus: string | null = focusedControl();
   root.replaceChildren();
   const header: HTMLElement = element("header", "header", "");
@@ -755,7 +755,7 @@ function render(): void {
     board.append(check, button("Another puzzle", "next", nextRound));
     if (round.kind === "sequence" && round.sequence) feedback(round.sequence.explanation);
     else if (round.kind === "math" && round.math) feedback(round.math.explanation);
-    else feedback(context.state === "finished" ? "Switch back whenever you’re ready." : "Codex is still working. You can try another puzzle.");
+    else feedback(workUpdate?.status === "working" || workUpdate?.status === "attention" ? "You can try another puzzle while Codex continues." : "You can keep playing whenever you like.");
   } else {
     if (round.kind === "sequence") renderSequence(board);
     if (round.kind === "memory") renderMemory(board);
@@ -774,35 +774,32 @@ function render(): void {
 }
 
 nativeWindow.interlude = { update(value: unknown): void {
-  const next: GameUpdate = validateUpdate(value);
-  context = next.context;
-  completionNotice = next.notice;
-  pendingCount = next.pendingCount;
-  if (!round) {
-    openRound();
-
-  } else if (round) {
-    syncWorkState();
-  }
-}, setFullscreen(active: boolean): void { fullscreenActive = active; syncFullscreen(); },
+  workUpdate = parseWorkUpdate(value);
+  if (workUpdate.status !== "ready") receiptedReady = null;
+  if (initialization !== "ready" || recovery !== null) return;
+  if (round === null) openRound(); else syncWorkState();
+}, setFullscreen(active: boolean): void { if (typeof active !== "boolean") throw new Error("The full-screen state is invalid."); fullscreenActive = active; syncFullscreen(); },
 setDisplayMode(mode: "single" | "companion"): void {
   if (mode !== "single" && mode !== "companion") throw new Error("The display mode is invalid.");
   displayMode = mode;
-  syncWorkState();
-}, setVideoVisible(visible: boolean): void { videoVisible = visible; syncVideoToggle(); } };
+  if (recovery === null) syncWorkState();
+}, setVideoVisible(visible: boolean): void { if (typeof visible !== "boolean") throw new Error("The video visibility is invalid."); videoVisible = visible; syncVideoToggle(); },
+setSurfaceVisible(visible: boolean): void {
+  if (typeof visible !== "boolean") throw new Error("The surface visibility is invalid.");
+  surfaceVisible = visible;
+  if (!visible) receiptedReady = null;
+  if (recovery === null) syncWorkState();
+} };
 
 document.addEventListener("keydown", (event: KeyboardEvent): void => {
   if (event.target instanceof HTMLSelectElement) return;
   const sheet: HTMLDialogElement | null = document.querySelector<HTMLDialogElement>("dialog[open]");
   if (sheet) { if (event.key === "Escape") { event.preventDefault(); sheet.close(); } return; }
   if (event.key === "Escape") { event.preventDefault(); native({ action: "escape" }); return; }
-  if (round?.kind === "sudoku" && !round.solved && /^[1-4]$/.test(event.key)) { event.preventDefault(); enterSudoku(Number(event.key)); }
-  if (round?.kind === "sudoku" && !round.solved && ["Backspace", "Delete", "0"].includes(event.key)) { event.preventDefault(); enterSudoku(0); }
+  if (recovery === null && round?.kind === "sudoku" && !round.solved && /^[1-4]$/.test(event.key)) { event.preventDefault(); enterSudoku(Number(event.key)); }
+  if (recovery === null && round?.kind === "sudoku" && !round.solved && ["Backspace", "Delete", "0"].includes(event.key)) { event.preventDefault(); enterSudoku(0); }
 });
-window.addEventListener("error", (event: ErrorEvent): void => { native({ action: "error", detail: event.message }); root.replaceChildren(element("main", "fatal-error", "This puzzle couldn’t load. Return to Codex and reopen Anti Brain Rot."), button("Back to Codex", "back", (): void => native({ action: "dismiss" }))); });
+window.addEventListener("error", (event: ErrorEvent): void => { native({ action: "error", detail: event.message }); showRecovery({ title: "This activity couldn’t load.", description: "Retry loading the saved activity. Your saved data has not been reset.", actionLabel: "Retry loading", action: (): void => { clearRecovery(); if (initialization === "ready") openRound(); else restoreTheme(); }, backLabel: "Back to Codex", back: backToCodex }); });
 window.addEventListener("focus", syncStreak);
 restoreStreak();
-if (restoreTheme() === "ready") {
-  restoreColorMode();
-  restoreQuizDeck();
-}
+restoreTheme();

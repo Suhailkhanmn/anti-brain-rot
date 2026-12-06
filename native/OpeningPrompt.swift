@@ -6,11 +6,13 @@ import AppKit
     private let countdown: NSTextField = NSTextField(labelWithString: "")
     private let onContinue: @MainActor () -> Void
     private let onStay: @MainActor () -> Void
+    private let onVideoChoice: @MainActor (Bool) -> Void
 
-    init(onContinue: @escaping @MainActor () -> Void, onStay: @escaping @MainActor () -> Void) {
+    init(disclosesVideo: Bool, onContinue: @escaping @MainActor () -> Void, onStay: @escaping @MainActor () -> Void, onVideoChoice: @escaping @MainActor (Bool) -> Void) {
         self.onContinue = onContinue
         self.onStay = onStay
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 384, height: 148), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        self.onVideoChoice = onVideoChoice
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 384, height: disclosesVideo ? 236 : 148), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.title = "Take a quick break?"
         panel.isReleasedWhenClosed = false
@@ -34,12 +36,25 @@ import AppKit
         let stay: NSButton = NSButton(title: "Stay in Codex", target: self, action: #selector(stayInCodex))
         let proceed: NSButton = NSButton(title: "Continue to app", target: self, action: #selector(continueToApp))
         for button: NSButton in [stay, proceed] { button.bezelStyle = .rounded; button.controlSize = .large }
+        stay.setAccessibilityLabel("Stay in Codex for this task")
+        proceed.setAccessibilityLabel("Continue to app now")
         proceed.bezelColor = .controlAccentColor
         let actions: NSStackView = NSStackView(views: [stay, proceed])
         actions.orientation = .horizontal
         actions.spacing = 10
         actions.distribution = .fillEqually
-        let content: NSStackView = NSStackView(views: [title, countdown, actions])
+        let content: NSStackView = NSStackView(views: [title, countdown])
+        if disclosesVideo {
+            let note: NSTextField = NSTextField(wrappingLabelWithString: "YouTube video uses the internet. Starts at 2× with sound at 100% player volume. Hide video anytime.")
+            note.font = .systemFont(ofSize: 11)
+            note.textColor = .secondaryLabelColor
+            content.addArrangedSubview(note)
+            let videoChoice: NSButton = NSButton(checkboxWithTitle: "Include video", target: self, action: #selector(chooseVideo(_:)))
+            videoChoice.state = .on
+            videoChoice.setAccessibilityLabel("Include optional YouTube video with sound")
+            content.addArrangedSubview(videoChoice)
+        }
+        content.addArrangedSubview(actions)
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
@@ -66,5 +81,6 @@ import AppKit
 
     func close() { panel.close() }
     @objc private func continueToApp() { onContinue() }
+    @objc private func chooseVideo(_ sender: NSButton) { onVideoChoice(sender.state == .on) }
     @objc private func stayInCodex() { onStay() }
 }

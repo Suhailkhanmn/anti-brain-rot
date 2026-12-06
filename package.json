@@ -1,17 +1,25 @@
 {
   "name": "anti-brain-rot",
-  "version": "1.9.4",
+  "version": "2.0.0",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:public": "npm run validate:source && node scripts/build.mjs public",
     "check": "tsc --noEmit",
-    "test": "node --test tests/games.test.mjs",
+    "test": "node scripts/test-source.mjs",
     "install:plugin": "node scripts/install.mjs",
+    "uninstall:plugin": "node scripts/uninstall.mjs",
+    "export:source": "node scripts/export-source.mjs",
     "test:installed": "node --test tests/native.test.mjs",
     "verify:installed": "node scripts/verify-install.mjs",
     "test:lifecycle": "node scripts/test-lifecycle.mjs",
-    "test:codex": "node tests/codex-flow.mjs"
+    "test:authentication": "node scripts/test-authentication.mjs",
+    "validate:source": "npm run check && npm test && npm run test:lifecycle && npm run test:authentication",
+    "test:codex": "node tests/codex-flow.mjs",
+    "test:native-flow": "node tests/native-flow.mjs"
   },
   "devDependencies": {
     "esbuild": "0.27.0",
