@@ -325,6 +325,7 @@ func runEstimate() throws {
     }
 
     private func show() throws {
+        let foregroundBefore: pid_t = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         if window == nil { try createWindow() }
         guard let window else { throw AntiBrainRotError.missingResource("window") }
         placement = try currentDisplayPlacement(host?.processIdentifier, appliedCompanionID)
@@ -332,7 +333,8 @@ func runEstimate() throws {
         updateWeb()
         apply(effects)
         let actualDisplay: UInt32 = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-        logger.notice("event=show state=working mode=\(self.presentation.displayMode.rawValue, privacy: .public) target_display=\(self.placement?.target.id ?? 0) actual_display=\(actualDisplay) host_display=\(self.placement?.hostID ?? 0) width=\(Int(window.frame.width)) height=\(Int(window.frame.height)) host_focused=\(self.host?.isActive == true)")
+        let foregroundAfter: pid_t = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        logger.notice("event=show state=working mode=\(self.presentation.displayMode.rawValue, privacy: .public) target_display=\(self.placement?.target.id ?? 0) actual_display=\(actualDisplay) host_display=\(self.placement?.hostID ?? 0) width=\(Int(window.frame.width)) height=\(Int(window.frame.height)) host_focused=\(self.host?.isActive == true) foreground_before=\(foregroundBefore) foreground_after=\(foregroundAfter)")
     }
 
     private func createWindow() throws {

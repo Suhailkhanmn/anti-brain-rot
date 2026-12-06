@@ -2,7 +2,7 @@
 
 A little play while Codex works. Minimal brain games open during work, then show a ready prompt so you can choose when to switch back.
 
-Before switching away from Codex, a small prompt offers **Continue to app** or **Stay in Codex**. It opens the app automatically after five seconds without taking keyboard focus during the countdown. Choosing Stay applies to the current work, including tool calls and resumes; the next submitted task gets a fresh choice. Tasks that finish or are cancelled before the countdown ends never open the app. Attention pauses the invitation and gives a fresh five-second choice when work resumes. An already-visible game continues without another prompt.
+Before switching away from Codex, a small prompt centered on Codex’s display offers **Continue to app** or **Stay in Codex**. It opens the app automatically after five seconds without taking keyboard focus during the countdown. Choosing Stay applies to the current work, including tool calls and resumes; the next submitted task gets a fresh choice. Tasks that finish or are cancelled before the countdown ends never open the app. Attention pauses the invitation and gives a fresh five-second choice when work resumes. An already-visible game continues without another prompt.
 
 - Start with **Quiz**: 20 original questions from the approved question bank, with funny setups, four playful answer choices, and a sourced factual reveal. An answer completes the quiz for your daily streak, whether you guessed right or wrong. Each deck uses every question before repeating.
 - Bottom navigation puts **Quiz**, **Mental Math**, and **Sudoku** one tap away. Each activity keeps its saved progress and answer reveal when you switch. Other games remain under Settings → More games.

@@ -43,13 +43,16 @@ private func intersectionArea(_ first: CGRect, _ second: CGRect) -> CGFloat {
     if displays.count == 1 { return try chooseDisplay(displays, nil, previousTarget) }
     guard let hostPID, let primary: NSScreen = NSScreen.screens.first,
           let windows: [[String: Any]] = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { throw DisplayLayoutError.codexWindowUnavailable }
-    let hostFrame: CGRect? = windows.compactMap { raw -> CGRect? in
+    let hostWindows: [(frame: CGRect, onScreen: Bool)] = windows.compactMap { raw -> (frame: CGRect, onScreen: Bool)? in
         guard (raw[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == hostPID,
               (raw[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-              (raw[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true,
               let bounds: NSDictionary = raw[kCGWindowBounds as String] as? NSDictionary,
               let frame: CGRect = CGRect(dictionaryRepresentation: bounds), frame.width > 400, frame.height > 300 else { return nil }
-        return CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
-    }.first
+        return (CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height), (raw[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true)
+    }
+    let hostFrame: CGRect? = hostWindows.max(by: { first, second in
+        if first.onScreen != second.onScreen { return !first.onScreen }
+        return first.frame.width * first.frame.height < second.frame.width * second.frame.height
+    })?.frame
     return try chooseDisplay(displays, hostFrame, previousTarget)
 }

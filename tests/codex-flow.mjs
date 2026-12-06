@@ -49,7 +49,9 @@ try{
   const actual=row.match(/actual_display=(\d+)/)?.[1];
   assert.equal(actual,target,'The game window did not land on its selected display');
   assert.ok(target && host && target!==host,'The companion opened on the Codex display');
-  assert.ok(row.includes('host_focused=true'),'Automatic companion opening stole keyboard focus');
+  const foregroundBefore=row.match(/foreground_before=(\d+)/)?.[1];
+  const foregroundAfter=row.match(/foreground_after=(\d+)/)?.[1];
+  assert.ok(foregroundBefore && foregroundBefore===foregroundAfter,'Automatic companion opening changed the foreground application');
  }
  if(companion.length) assert.ok(companion.length>=4,'Two submitted turns and their resumes must show the companion');
  assert.ok(hooks.every(h=>h.status==='completed'),'A lifecycle hook failed');

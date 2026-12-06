@@ -56,7 +56,7 @@ import AppKit
 
     func show(_ seconds: Int, _ hostArea: NSRect) {
         updateCountdown(seconds)
-        panel.setFrameOrigin(NSPoint(x: hostArea.maxX - panel.frame.width - 24, y: hostArea.minY + 24))
+        panel.setFrameOrigin(NSPoint(x: hostArea.midX - panel.frame.width / 2, y: hostArea.midY - panel.frame.height / 2))
         panel.orderFrontRegardless()
     }
 
