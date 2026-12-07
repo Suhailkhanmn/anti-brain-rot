@@ -2,7 +2,7 @@
 
 A little play while Codex works. Solve a small puzzle, keep your place, and choose when to return.
 
-Version 2.0.3 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
+Version 2.0.4 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
 
 ## The ritual
 
@@ -10,7 +10,7 @@ A prompt centered on Codex's display offers **Continue to app** or **Stay in Cod
 
 **Quiz**, **Mental Math**, and **Sudoku** stay one tap away. Settings → More games contains Number patterns, Number pairs, Memory, Lights out, Strange questions, and Surprise me. Switching activities, including Surprise me, restores their saved rounds. **Next** or **Skip** deliberately replaces the current round. Unfinished games, quiz reveals, preferences, and your daily streak stay on this Mac across app restarts and updates. A fresh quiz starts with “Two frogs got divorced.”
 
-The status distinguishes idle, working, waiting, and ready. Ready appears only after all tracked work has ended and a real completion remains to acknowledge. Completion never switches focus automatically. Choose **Switch to Codex** or **Keep playing**. Returning acknowledges the eligible visible notices; hidden completions remain pending while other work continues.
+The status distinguishes idle, working, waiting, and ready. A compact completion row below the puzzle appears only after all tracked work has ended and a real completion remains to acknowledge. Completion never switches focus automatically. Choose **Switch to Codex** or **Keep playing**. Returning acknowledges the eligible visible notices; hidden completions remain pending while other work continues.
 
 On one display, the app uses native full screen, unless you have chosen windowed mode. Escape leaves full screen; Escape when windowed returns to Codex. On multiple displays, a companion opens on a display other than the frontmost eligible visible Codex window, preserving keyboard focus. If no eligible host window can be located, automatic opening waits rather than guessing. Questions or approvals pause video and return attention to Codex; the companion stays visible. After cancellation with no completion, an already-visible companion stays idle with video paused; hidden surfaces stay hidden. A single-screen cancellation closes the game without an explicit activation request.
 

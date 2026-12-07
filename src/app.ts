@@ -386,8 +386,6 @@ function syncWorkState(): void {
   if (estimate) estimate.textContent = estimateText();
   const switchButton: HTMLButtonElement | null = document.querySelector(".switch-ready");
   if (switchButton) switchButton.textContent = displayMode === "companion" ? "View in Codex" : "Switch to Codex";
-  const question: HTMLElement | null = document.querySelector(".ready-question");
-  if (question) question.textContent = displayMode === "companion" ? "Ready on your other screen." : "Want to switch back?";
   const prompt: HTMLElement | null = document.querySelector(".ready-prompt");
   if (!prompt) return;
   const title: HTMLElement | null = prompt.querySelector(".ready-title");
@@ -427,7 +425,7 @@ function readyPrompt(): HTMLElement {
   const copy: HTMLElement = element("div", "ready-copy", "");
   copy.setAttribute("role", "status");
   copy.setAttribute("aria-live", "polite");
-  copy.append(element("p", "ready-title", "Codex is ready"), element("p", "ready-question", "Want to switch back?"));
+  copy.append(element("p", "ready-title", "Codex is ready"));
   const actions: HTMLElement = element("div", "ready-actions", "");
   actions.append(button("Keep playing", "keep-playing", keepPlaying), button("Switch to Codex", "switch-ready", switchFromReady));
   prompt.append(copy, actions);
