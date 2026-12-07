@@ -50,7 +50,7 @@ export async function sourceIdentity(root) {
   for (const directory of paths) if (await exists(join(root, directory))) {
     for (const file of await bundleFileHashes(join(root, directory))) if (!file.path.split("/").includes(".DS_Store")) sourceFiles.push({ path: `${directory}/${file.path}`, sha256: file.sha256 });
   }
-  for (const path of ["LICENSE", "package.json", "package-lock.json", "tsconfig.json", "README.md", "PRIVACY.md", "SECURITY.md", ".gitignore"]) if (await exists(join(root, path))) sourceFiles.push({ path, sha256: createHash("sha256").update(await readFile(join(root, path))).digest("hex") });
+  for (const path of ["LICENSE", "package.json", "package-lock.json", "tsconfig.json", "README.md", "PRIVACY.md", "SECURITY.md", "AGENTS.md", ".gitignore"]) if (await exists(join(root, path))) sourceFiles.push({ path, sha256: createHash("sha256").update(await readFile(join(root, path))).digest("hex") });
   sourceFiles.sort((left, right) => left.path.localeCompare(right.path, "en"));
   return { sourceHash: createHash("sha256").update(JSON.stringify(sourceFiles)).digest("hex"), sourceFiles };
 }

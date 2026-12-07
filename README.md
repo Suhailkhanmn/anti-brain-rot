@@ -49,7 +49,9 @@ npm run verify:installed
 npm run test:installed
 ```
 
-These compare the installed app with the local build manifest. Verification checks hook definitions and trust in a fresh runtime; it cannot prove existing chats reloaded their in-memory configuration. The native protocol tests do not simulate a real Codex task or prove display behavior. `npm run test:native-flow` uses a separate temporary app/profile for the invitation, overlap, attention, Ready and cancellation flow; `npm run test:codex` performs a bounded real task and follow-up, binding received hooks to their process/chat/turn. These do not answer your puzzles or change your streak. For the native walkthrough, leave Codex visible on the current Space and hide other companion windows so the isolated puzzle can be seen; an occluded or missing host is not a passing visibility check.
+These compare the installed app with the local build manifest. Verification checks hook definitions and trust in a fresh runtime; it cannot prove existing chats reloaded their in-memory configuration. The native protocol tests do not simulate a real Codex task or prove display behavior. `npm run test:native-flow` uses a separate temporary app/profile for the invitation, overlap, attention, Ready and cancellation flow; `npm run test:codex` performs a bounded real task and follow-up, binding received hooks to their process/chat/turn. These do not answer your puzzles or change your streak.
+
+Run the isolated native walkthrough outside active Codex work with the main app quit. Its preflight refuses to create a second GUI while the installed app is running, and it rechecks isolation during the flow. For live checks during Codex work, use the installed app. Keep Codex visible on the current Space for a native walkthrough; an occluded or missing host is not a passing visibility check.
 
 If installation reports **repair required**, retain its recovery information, resolve the stated cause, then rerun installation and review hooks again. Do not assume a failed plugin-registration step left a working integration.
 

@@ -7,12 +7,15 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { sourceIdentity, verifyBundleInventory } from "../scripts/install-support.mjs";
+import { requireIsolatedGuiTest } from "../scripts/gui-test-support.mjs";
 import { runCommand } from "../scripts/runtime.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const original = process.env.ANTI_BRAIN_ROT_APP ?? join(homedir(), "Applications/Anti Brain Rot.app");
+const installedBinary = join(original, "Contents/MacOS/AntiBrainRot");
+requireIsolatedGuiTest(installedBinary);
 const manifest = JSON.parse(await readFile(join(root, "dist/Anti-Brain-Rot-local-source-build.manifest.json"), "utf8"));
 assert.equal((await sourceIdentity(root)).sourceHash, manifest.sourceHash, "Build the current stable source before native checks.");
-const original = process.env.ANTI_BRAIN_ROT_APP ?? join(homedir(), "Applications/Anti Brain Rot.app");
 await verifyBundleInventory(original, manifest);
 const temporary = await realpath(await mkdtemp(join(tmpdir(), "anti-brain-rot-native-flow-")));
 const app = join(temporary, "Anti Brain Rot.app");
@@ -29,7 +32,7 @@ const sleep = milliseconds => new Promise(resolveWait => setTimeout(resolveWait,
 
 async function waitFor(predicate, message, milliseconds, afterIndex) {
   const deadline = Date.now() + milliseconds;
-  while (Date.now() < deadline) { const found = records.find((record, index) => index >= afterIndex && record.pid === processId && predicate(record.message)); if (found) return found; await sleep(50); }
+  while (Date.now() < deadline) { requireIsolatedGuiTest(installedBinary); const found = records.find((record, index) => index >= afterIndex && record.pid === processId && predicate(record.message)); if (found) return found; await sleep(50); }
   throw new Error(`${message}. Fixture events: ${JSON.stringify(records.filter(record => record.pid === processId))}`);
 }
 function hook(event, session, turn) {
@@ -54,6 +57,7 @@ try {
     catch (error) { if (!(error instanceof SyntaxError)) throw error; }
   });
   await sleep(500);
+  requireIsolatedGuiTest(installedBinary);
   runCommand("/usr/bin/open", ["-g", "-a", app, "interlude-codex://start?session=untrusted&turn=untrusted"]);
   const literal = binary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (let attempt = 0; attempt < 40 && processId === null; attempt++) {
