@@ -1,6 +1,6 @@
 # Release boundaries
 
-The supported channel is a source-built macOS alpha, installed manually in the Codex desktop runtime. Hook-containing plugins are not eligible for the public plugin directory. Source licensing does not publish the repository or its existing private history.
+The supported channel is a source-built macOS alpha, installed manually in the Codex desktop runtime. The source is public under MIT; hook-containing plugins are not eligible for the public plugin directory. Public source availability does not establish a notarized consumer app download.
 
 ## Current-source validation
 

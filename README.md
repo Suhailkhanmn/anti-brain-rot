@@ -1,76 +1,100 @@
-# Anti Brain Rot
+# Anti Brain Rot — brain games for Codex
 
-A little play while Codex works. Solve a small puzzle, keep your place, and choose when to return.
+**Give your brain something to do while Codex codes.**
 
-Version 2.0.5 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
+A macOS companion and Codex plugin for OpenAI Codex. Play weird trivia, mental math, and Sudoku while your AI coding agent works. Get a clear notice when Codex finishes or needs your answer, then return when you choose.
 
-## The ritual
+[![Source checks](https://github.com/Suhailkhanmn/anti-brain-rot/actions/workflows/source-readiness.yml/badge.svg)](https://github.com/Suhailkhanmn/anti-brain-rot/actions/workflows/source-readiness.yml)
 
-A prompt centered on Codex's display offers **Continue to app** or **Stay in Codex**. Continue opens immediately; otherwise it opens after five seconds without taking keyboard focus during the countdown. Stay suppresses opening for the current work, including its resumes. The next submitted task gets a fresh choice. Work that ends before the countdown never opens a game.
+[Install from source](#install-from-source) · [How it works](#how-it-works) · [Report an issue](https://github.com/Suhailkhanmn/anti-brain-rot/issues) · [MIT license](LICENSE)
 
-**Quiz**, **Mental Math**, and **Sudoku** stay one tap away. Settings → More games contains Number patterns, Number pairs, Memory, Lights out, Strange questions, and Surprise me. Switching activities, including Surprise me, restores their saved rounds. **Next** or **Skip** deliberately replaces the current round. Unfinished games, quiz reveals, preferences, and your daily streak stay on this Mac across app restarts and updates. A fresh quiz starts with “Two frogs got divorced.”
+## How it works
 
-The status distinguishes idle, working, waiting, and ready. A compact completion row below the puzzle appears only after all tracked work has ended and a real completion remains to acknowledge. Completion never switches focus automatically. Choose **Switch to Codex** or **Keep playing**. Returning acknowledges the eligible visible notices; hidden completions remain pending while other work continues.
+1. **Send a task to Codex.** A centered prompt offers **Continue to app** or **Stay in Codex**. After five seconds, the game opens by default. Short tasks that finish before the countdown do not interrupt you.
+2. **Play while it works.** Switch between Quiz, Mental Math, and Sudoku using the bottom tabs. Your unfinished puzzles and daily streak are saved locally.
+3. **Return on your terms.** A highlighted **Codex is ready** notice appears below the puzzle when all tracked work is done. Switch back or keep playing—completion never pulls you out of the game automatically.
 
-On one display, the app uses native full screen, unless you have chosen windowed mode. Escape leaves full screen; Escape when windowed returns to Codex. On multiple displays, a companion opens on a display other than the frontmost eligible visible Codex window, preserving keyboard focus. If no eligible host window can be located, automatic opening waits rather than guessing. Questions show **Codex has questions** below the puzzle with **Answer in Codex**. Approvals use **Review in Codex**. The puzzle stays visible and video pauses; return when you choose. Async questions remain visible while Codex continues independent work, until you reply or that task ends. Answering clears the notice, and returning from an answer gets the usual five-second opening choice. After cancellation with no completion, an already-visible companion stays idle with video paused; hidden surfaces stay hidden. A single-screen cancellation closes the game without an explicit activation request.
+If Codex asks a question, **Codex has questions → Answer in Codex** appears in the same place. Approval requests show **Codex needs approval → Review in Codex**. Pending questions stay visible while Codex continues independent work; answering clears them. The app never approves a Codex action for you.
 
-Open the app or its menu-bar **Open puzzle or status** action for saved-puzzle access, pause status, last received signal, or setup guidance. “Setup not verified” means setup has not been established; a past signal does not prove the current hooks are operational. **Pause automatic games** stops automatic opening. Closing a companion hides it until the next submitted task.
+## What you can play
 
-## Video and appearance
+- **Weird trivia:** odd true stories, funny answer choices, and a sourced reveal. The opening question is “Two frogs got divorced.”
+- **Mental math:** quick arithmetic and number challenges, with difficulty informed by the approximate work estimate.
+- **Mini Sudoku:** a small grid you can pick up and put down without losing your place.
+- **More games:** number patterns, number pairs, memory, Lights Out, and strange thought questions in Settings → More games.
 
-Optional Subway Surfers video uses YouTube and the internet. It starts **unmuted at 100% player volume**, requests **2× playback**, and loops. It never changes macOS system volume. YouTube may show ads; its player controls can pause, mute, change volume, or select another supported rate. Manual rate choices remain in effect for that player session. A new task resumes enabled playback; **Hide Brain rot video** pauses it and remembers that choice across tasks and restarts. A new player requests the initial settings again. The first opening invitation discloses this and offers an **Include Brain rot video** checkbox before remote playback; leaving it enabled preserves these defaults.
+Switching games restores your saved round. **Next** and **Skip** deliberately start something new. Daily streaks count completed activities, and everything survives app restarts and updates.
 
-The video pane stays dark with an explicit loading or paused state until playback starts. A connection or playback timeout offers **Retry Brain rot video**; puzzles remain usable. YouTube's embed and controls load in parallel, and an already-loaded player is reused across tasks.
+## One screen or two
 
-Choose System or any of 19 VS Code palettes in Settings, plus a separate Quiet colours preference. Puzzle motion follows the macOS reduced-motion preference; this does not stop the separate video. [Design behavior and accessibility limits](docs/attention-friendly-design.md), [privacy](PRIVACY.md), and [security boundaries](SECURITY.md).
+| Setup | Behavior |
+| --- | --- |
+| One display | Opens in native macOS full screen, unless you choose windowed mode. Escape leaves full screen; Escape again returns to Codex. |
+| Multiple displays | Opens one companion window on another display, keeping Codex available and preserving keyboard focus. |
 
-## Build and install from source
+Choose System appearance or one of 19 VS Code color themes. Notification buttons stay high contrast, and interface animations respect reduced-motion settings.
 
-You need Node.js 24 or later, a compatible Xcode command-line toolchain providing Swift 6 or later, and a Codex desktop runtime with manual plugin and hook support. The source-build host must support that toolchain; the app's macOS 14 minimum does not establish the toolchain's host requirements. The installer discovers Codex in installed apps or PATH and checks its required plugin capabilities. Set `CODEX_BINARY` to an explicit executable if discovery selects the wrong installation; an invalid explicit path fails instead of selecting another runtime.
+An optional **Brain rot video** pane plays looping Subway Surfers gameplay beside the puzzle. It requests 2× speed and starts unmuted at 100% player volume, without changing system volume. Hide or mute it anytime. Video requires YouTube and an internet connection; puzzles run locally. [Video and privacy details](PRIVACY.md#youtube-video).
+
+## Install from source
+
+**Current version: 2.0.6, source alpha.** Supports Apple Silicon Macs, with an app deployment minimum of macOS 14. Manual Codex desktop installation is required. There is currently no notarized, one-click app download.
+
+You need:
+
+- OpenAI Codex desktop with manual plugin and lifecycle-hook support.
+- Node.js 24 or later.
+- Xcode command-line tools providing Swift 6 or later. Your build Mac must support the selected toolchain; that can require a newer macOS version than the app's deployment minimum.
 
 ```sh
+git clone https://github.com/Suhailkhanmn/anti-brain-rot.git
+cd anti-brain-rot
 npm ci
-npm run check
-npm test
-npm run test:lifecycle
-npm run test:authentication
+npm run validate:source
 npm run build
 npm run install:plugin
 ```
 
-The local build produces `dist/Anti-Brain-Rot-local-source-build.zip` and `dist/Anti-Brain-Rot-local-source-build.manifest.json`. The manifest identifies source, toolchain, bundle files, and archive checksum. Keep the source checkout available: the manually installed plugin references it.
+Then:
 
-Review and trust the **seven local hooks** in Codex's `/hooks` browser, then fully quit and reopen Codex so existing chats reload the integration. Installation is not the same as hook trust or operational verification. The app never approves Codex actions. Hook-containing plugins use manual desktop installation and are [currently ineligible for the public plugin directory](https://developers.openai.com/plugins/build/plugins.md).
-
-Check the installed candidate after review:
+1. Open Codex's `/hooks` browser and review and trust the **seven local lifecycle hooks**.
+2. Fully quit and reopen Codex so existing chats load the integration.
+3. Verify the installation:
 
 ```sh
 npm run verify:installed
 npm run test:installed
 ```
 
-These compare the installed app with the local build manifest. Verification checks hook definitions and trust in a fresh runtime; it cannot prove existing chats reloaded their in-memory configuration. The native protocol tests do not simulate a real Codex task or prove display behavior. `npm run test:native-flow` uses a separate temporary app/profile for the invitation, overlap, attention, Ready and cancellation flow; `npm run test:codex` performs a bounded real task and follow-up, binding received hooks to their process/chat/turn. These do not answer your puzzles or change your streak.
+Keep the source checkout in place: the manual plugin installation references it. The installer discovers your Codex runtime; use `CODEX_BINARY` to select a specific executable if necessary. Hook-based plugins use [manual desktop installation](https://developers.openai.com/plugins/build/plugins.md) and are not eligible for the public plugin directory.
 
-Run the isolated native walkthrough outside active Codex work with the main app quit. Its preflight refuses to create a second GUI while the installed app is running, and it rechecks isolation during the flow. For live checks during Codex work, use the installed app. Keep Codex visible on the current Space for a native walkthrough; an occluded or missing host is not a passing visibility check.
+## Controls and troubleshooting
 
-If installation reports **repair required**, retain its recovery information, resolve the stated cause, then rerun installation and review hooks again. Do not assume a failed plugin-registration step left a working integration.
+- **Stay in Codex** skips the game for the current task. The next task gets a fresh opening choice.
+- **Pause automatic games** is available from the app's menu-bar controls.
+- **Codex is ready** waits for all tracked work to finish. A question or an unfinished task is not completion.
+- If no eligible Codex window is visible, automatic opening waits rather than guessing a display.
+- If the video cannot connect or play, use **Retry Brain rot video**, or hide it and continue the puzzle.
+- For setup status and the last received signal, open the app's **Open puzzle or status** menu action. Installation alone does not establish hook trust.
 
-## Remove
+To uninstall the integration and app:
 
 ```sh
 npm run uninstall:plugin
 ```
 
-Removal unregisters the owned integration before removing the app and generated configuration. It retains puzzles, streaks, preferences, local event credentials, and installation recovery data. Fully quit and reopen Codex afterward to unload existing hook runtimes. Removing only the app can leave broken hooks; there is no automatic personal-data purge command.
+Quit and reopen Codex afterward. Uninstallation retains saved puzzles, streaks, preferences, and local event credentials. [Installation, recovery, and distribution details](docs/release-readiness.md).
 
-## Release boundary
+## Privacy, development, and limits
 
-The source checks cover current-source game/persistence behavior, lifecycle models, authentication, and installer failure cases. Native focus and layout need observation against the exact candidate. Physical display hot-plug, three-display setups, all Spaces arrangements, and keyboard/VoiceOver refusal within the five-second invitation are not certified by this source alpha. Display changes use conservative windowed rehoming; do not infer comprehensive hardware support from synthetic geometry tests.
+No project account, app analytics endpoint, or automatic diagnostic upload. Puzzles and streaks stay on your Mac. Lifecycle hooks use task identifiers, tool names, and work state; they do not read chat text, question contents, or project files. Optional video contacts YouTube. See [Privacy](PRIVACY.md) and [Security](SECURITY.md).
 
-A normal public download additionally needs Developer ID signing, hardened runtime, notarization/stapling, Gatekeeper assessment, and an actual downloaded-artifact clean-profile setup/recovery check. `npm run build:public` requires a configured `DEVELOPER_ID_APPLICATION` identity and `NOTARYTOOL_PROFILE` keychain profile; it fails closed when these are unavailable. It does not publish anything. An Apple Development or ad hoc signature does not satisfy this channel. See [Apple's distribution requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+Built with Swift/AppKit, WKWebView, TypeScript, and a local MCP server. To contribute, [open an issue](https://github.com/Suhailkhanmn/anti-brain-rot/issues) with the problem and your macOS/Codex versions, or submit a focused pull request. Run `npm run validate:source` before submitting. Do not include chat screenshots, personal paths, generated hook configuration, or unredacted logs.
 
-## Sources and license
+This is an early source release. Physical display hot-plug, three-display setups, every macOS Spaces arrangement, and VoiceOver timing are not comprehensively tested. The source alpha is a waiting-time activity, with no claim to treat ADHD or improve cognition. [Design and accessibility limits](docs/attention-friendly-design.md).
 
-Project source is [MIT licensed](LICENSE). VS Code palettes are adapted from [Microsoft VS Code 1.149.0](https://github.com/microsoft/vscode/tree/1.149.0/extensions), with readability adjustments. Microsoft's full notice is retained in `LICENSES/microsoft-vscode.txt` and the app bundle. [Content provenance and verification limits](docs/content-provenance.md) records the quiz, video, and theme source checks.
+## License and credits
 
-The [Subway Surfers gameplay by Orbital — No Copyright Gameplay](https://www.youtube.com/watch?v=AwQSObT2VCo) is embedded from its creator's channel, starting 30 seconds into the run. It is not bundled or claimed as project-owned content; the source license does not grant rights to the video. Quiz reveals link to factual sources. Arithmetic and number games take inspiration from [Matiks](https://apps.apple.com/us/app/matiks-brain-games-puzzles/id6738620563). Strange questions are original prompts without automated grading. This is a waiting-time activity, with no claim to treat ADHD or improve cognition.
+[MIT](LICENSE). Independent project; not affiliated with OpenAI, Microsoft, or the Subway Surfers creators.
+
+VS Code palettes are adapted from [Microsoft VS Code](https://github.com/microsoft/vscode/tree/1.149.0/extensions), with its [license notice](LICENSES/microsoft-vscode.txt) retained. Gameplay is [embedded from Orbital — No Copyright Gameplay](https://www.youtube.com/watch?v=AwQSObT2VCo), not bundled or covered by this project's MIT license. Quiz reveals link to factual sources; arithmetic and number games take inspiration from Matiks. [Content sources and verification](docs/content-provenance.md).
