@@ -2,7 +2,7 @@
 
 A little play while Codex works. Solve a small puzzle, keep your place, and choose when to return.
 
-Version 2.0.1 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
+Version 2.0.2 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
 
 ## The ritual
 
@@ -19,6 +19,8 @@ Open the app or its menu-bar **Open puzzle or status** action for saved-puzzle a
 ## Video and appearance
 
 Optional Subway Surfers video uses YouTube and the internet. It starts **unmuted at 100% player volume**, requests **2× playback**, and loops. It never changes macOS system volume. YouTube may show ads; its player controls can pause, mute, change volume, or select another supported rate. Manual rate choices remain in effect for that player session. A new task resumes enabled playback; **Hide video** pauses it and remembers that choice across tasks and restarts. A new player requests the initial settings again. The first opening invitation discloses this and offers an **Include video** checkbox before remote playback; leaving it enabled preserves these defaults.
+
+The video pane stays dark with an explicit loading or paused state until playback starts. A connection or playback timeout offers **Retry video**; puzzles remain usable. YouTube's embed and controls load in parallel, and an already-loaded player is reused across tasks.
 
 Choose System or any of 19 VS Code palettes in Settings, plus a separate Quiet colours preference. Puzzle motion follows the macOS reduced-motion preference; this does not stop the separate video. [Design behavior and accessibility limits](docs/attention-friendly-design.md), [privacy](PRIVACY.md), and [security boundaries](SECURITY.md).
 
