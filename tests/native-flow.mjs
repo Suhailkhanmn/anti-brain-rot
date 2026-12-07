@@ -104,8 +104,9 @@ try {
   runCommand("/usr/bin/open", ["-a", app]);
   await waitFor(message => message === "event=focus target=game", "Manual opening did not activate the isolated game", 5000, attentionCursor);
   hook("PermissionRequest", other, "work");
-  await waitFor(message => message.includes("action=wait") && message.includes(`session=${other}`) && message.includes("status=attention"), "Attention state missing", 5000, 0);
-  await waitFor(message => message.startsWith("event=return focus=codex "), "Attention did not leave Codex in the foreground", 5000, attentionCursor);
+  await waitFor(message => message.includes("action=approval") && message.includes(`session=${other}`) && message.includes("status=attention"), "Input state missing", 5000, 0);
+  await waitFor(message => message.startsWith("event=input_visible") && message.includes(`session=${other}`), "Visible input notice missing", 5000, attentionCursor);
+  assert.ok(!ownEvents().some(record => records.indexOf(record) >= attentionCursor && record.message.startsWith("event=return focus=codex ")), "Input request returned focus automatically.");
   const resumeCursor = records.length;
   hook("PreModelRequest", other, "work");
   await waitFor(message => message.includes("action=resume") && message.includes(`session=${other}`) && message.includes("status=working"), "Resume state missing", 5000, 0);

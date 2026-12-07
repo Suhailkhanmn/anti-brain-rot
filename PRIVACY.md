@@ -4,7 +4,7 @@ Anti Brain Rot keeps game state on your Mac. It has no project account, app anal
 
 ## Local information
 
-The local game WebView saves puzzle entries, quiz answers and question order, streak dates, selected activity, theme, and color preference in WebKit storage. Native preferences retain window/video choices, pause state, recent work tracking, and the last received Codex signal time. Work tracking uses task/session identifiers, hook events, and approximate duration; the game does not need chat text or project files.
+The local game WebView saves puzzle entries, quiz answers and question order, streak dates, selected activity, theme, and color preference in WebKit storage. Native preferences retain window/video choices, pause state, and the last received Codex signal time. Recent work and pending input are saved in a private atomic snapshot file. Work tracking uses task/session identifiers, hook events, tool names, pending input state, and approximate duration; the game does not read question text, tool arguments, chat text or project files.
 
 A local per-install authentication key and event receipts protect lifecycle ingress. They remain on this Mac and survive updates. Local macOS diagnostics can contain lifecycle/task identifiers, app/build identity, display geometry, focus transitions, video playback state, and error information. Review and redact logs before sharing them. No diagnostic log is automatically sent to the project.
 

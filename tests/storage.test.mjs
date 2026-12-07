@@ -49,10 +49,14 @@ test("every game rejects malformed domain state", () => {
 
 test("aggregate bridge accepts honest idle, mixed attention and terminal Ready", () => {
   const task={session:"test-session",turn:"test-turn",seconds:120,state:"working"};
-  const base={status:"idle",context:null,estimatedSeconds:null,activeCount:0,waitingCount:0,notice:null,pendingCount:0};
+  const base={status:"idle",context:null,estimatedSeconds:null,activeCount:0,waitingCount:0,inputCount:0,inputNotice:null,notice:null,pendingCount:0};
   assert.deepEqual(parseWorkUpdate(base),base);
   const mixed={...base,status:"attention",context:task,estimatedSeconds:120,activeCount:2,waitingCount:1};
   assert.deepEqual(parseWorkUpdate(mixed),mixed);
+  const question = {...base,status:"attention",context:task,activeCount:1,estimatedSeconds:120,inputCount:1,inputNotice:{session:task.session,turn:task.turn,kind:"async-question"}};
+  assert.deepEqual(parseWorkUpdate(question),question);
+  assert.throws(()=>parseWorkUpdate({...question,inputCount:0}));
+  assert.throws(()=>parseWorkUpdate({...question,inputNotice:{...question.inputNotice,kind:"unknown"}}));
   assert.equal(workLabel(mixed.status),"Codex is waiting");
   const ready={...base,status:"ready",notice:{session:task.session,turn:task.turn},pendingCount:1};
   assert.deepEqual(parseWorkUpdate(ready),ready);

@@ -21,6 +21,12 @@ struct OpeningGate: Codable {
         choices[task] = surface == .visible ? .admitted : .undecided
     }
 
+    /** A genuine answer gets a fresh choice when the person has returned to Codex. */
+    mutating func registerReply(_ task: OpeningTask, _ surface: OpeningSurface) {
+        choices[task] = surface == .visible ? .admitted : .undecided
+        resetCountdown()
+    }
+
     mutating func synchronize(_ tasks: [WorkContext], _ presentation: PlayPresentation) {
         let active: Set<OpeningTask> = Set(tasks.map({ OpeningTask(session: $0.session, turn: $0.turn) }))
         choices = choices.filter({ active.contains($0.key) })

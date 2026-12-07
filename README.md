@@ -2,7 +2,7 @@
 
 A little play while Codex works. Solve a small puzzle, keep your place, and choose when to return.
 
-Version 2.0.4 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
+Version 2.0.5 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
 
 ## The ritual
 
@@ -12,7 +12,7 @@ A prompt centered on Codex's display offers **Continue to app** or **Stay in Cod
 
 The status distinguishes idle, working, waiting, and ready. A compact completion row below the puzzle appears only after all tracked work has ended and a real completion remains to acknowledge. Completion never switches focus automatically. Choose **Switch to Codex** or **Keep playing**. Returning acknowledges the eligible visible notices; hidden completions remain pending while other work continues.
 
-On one display, the app uses native full screen, unless you have chosen windowed mode. Escape leaves full screen; Escape when windowed returns to Codex. On multiple displays, a companion opens on a display other than the frontmost eligible visible Codex window, preserving keyboard focus. If no eligible host window can be located, automatic opening waits rather than guessing. Questions or approvals pause video and return attention to Codex; the companion stays visible. After cancellation with no completion, an already-visible companion stays idle with video paused; hidden surfaces stay hidden. A single-screen cancellation closes the game without an explicit activation request.
+On one display, the app uses native full screen, unless you have chosen windowed mode. Escape leaves full screen; Escape when windowed returns to Codex. On multiple displays, a companion opens on a display other than the frontmost eligible visible Codex window, preserving keyboard focus. If no eligible host window can be located, automatic opening waits rather than guessing. Questions show **Codex has questions** below the puzzle with **Answer in Codex**. Approvals use **Review in Codex**. The puzzle stays visible and video pauses; return when you choose. Async questions remain visible while Codex continues independent work, until you reply or that task ends. Answering clears the notice, and returning from an answer gets the usual five-second opening choice. After cancellation with no completion, an already-visible companion stays idle with video paused; hidden surfaces stay hidden. A single-screen cancellation closes the game without an explicit activation request.
 
 Open the app or its menu-bar **Open puzzle or status** action for saved-puzzle access, pause status, last received signal, or setup guidance. “Setup not verified” means setup has not been established; a past signal does not prove the current hooks are operational. **Pause automatic games** stops automatic opening. Closing a companion hides it until the next submitted task.
 

@@ -127,7 +127,7 @@ func verifiedLifecycleEvent(_ url: URL) throws -> VerifiedLifecycleEvent {
 }
 
 private func validateEvent(_ event: AuthenticatedEvent) throws {
-    let actions: Set<String> = ["start", "estimate", "finish", "cancel", "wait", "resume"]
+    let actions: Set<String> = ["start", "estimate", "finish", "cancel", "wait", "resume", "question", "question-async", "approval"]
     guard actions.contains(event.action), validEventIdentifier(event.session), validEventIdentifier(event.turn) else { throw EventAuthenticationError.invalidEnvelope }
     if event.action == "estimate" {
         guard let seconds: Int = event.seconds, (5...14400).contains(seconds) else { throw EventAuthenticationError.invalidEnvelope }

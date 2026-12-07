@@ -3,12 +3,6 @@ import Foundation
 import OSLog
 import WebKit
 
-struct HookInput: Decodable {
-    let session_id: String
-    let turn_id: String?
-    let hook_event_name: String
-}
-
 struct EstimateInput: Codable {
     let session_id: String
     let turn_id: String
@@ -43,15 +37,6 @@ func bundledIdentity() throws -> BuildIdentity {
     return try JSONDecoder().decode(BuildIdentity.self, from: Data(contentsOf: url))
 }
 
-struct WorkSnapshot: Codable {
-    let version: Int
-    let hostProcessID: Int32
-    let hostLaunchDate: Date?
-    let work: WorkLedger
-    let opening: OpeningGate
-    let sequencer: LifecycleSequencer?
-}
-
 func validatedIdentifier(_ value: String, _ field: String) throws -> String {
     guard !value.isEmpty, value.count < 200, value.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "-_:".unicodeScalars.contains($0) }) else {
         throw AntiBrainRotError.invalidInput(field)
@@ -78,16 +63,8 @@ func runHook() throws {
     let input: HookInput = try JSONDecoder().decode(HookInput.self, from: data)
     let session: String = try validatedIdentifier(input.session_id, "session_id")
     let turn: String = try validatedIdentifier(input.turn_id ?? "session-end", "turn_id")
-    let action: String
-    switch input.hook_event_name {
-    case "UserPromptSubmit": action = "start"
-    case "Stop": action = "finish"
-    case "Interrupt", "SessionEnd": action = "cancel"
-    case "PermissionRequest", "PreToolUse": action = "wait"
-    case "PreModelRequest": action = "resume"
-    default: throw AntiBrainRotError.invalidInput("unsupported hook event")
-    }
-    try sendEvent(action, session, turn, nil)
+    let action: LifecycleAction = try hookAction(input.hook_event_name, input.tool_name)
+    try sendEvent(action.rawValue, session, turn, nil)
     if input.hook_event_name == "UserPromptSubmit" {
         let context: String = "Anti Brain Rot is active for session_id=\(session), turn_id=\(turn). Before substantial work, call the Anti Brain Rot set_work_estimate tool once with these identifiers and a realistic estimated number of seconds remaining. Continue the user's task immediately. The game notifies the user at completion and lets them choose when to return; never wait for a puzzle or mention Anti Brain Rot in your answer."
         let output: [String: [String: String]] = ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": context]]
@@ -313,9 +290,14 @@ func runEstimate() throws {
     private func currentStatus() -> CompanionStatus {
         let status: WorkStatus = work.update.status
         let titles: [WorkStatus: String] = [.idle: "Your next little break.", .working: "Codex is working.", .attention: "Codex is waiting.", .ready: "Codex is ready."]
-        let title: String = paused ? "Automatic games are paused." : titles[status]!
+        let title: String
+        if paused { title = "Automatic games are paused." }
+        else if work.update.inputCount > 1 { title = "Codex needs your input." }
+        else if let input: InputNotice = work.update.inputNotice { title = input.kind == .approval ? "Codex needs approval." : "Codex has questions." }
+        else { title = titles[status]! }
         let detail: String
         if paused { detail = "Open a saved puzzle anytime. Resume automatic games from the menu bar when you want them." }
+        else if work.update.inputNotice != nil { detail = "Your input is needed in Codex. Your puzzle stays saved." }
         else if routingDeferred && !work.tasks.isEmpty { detail = "Codex’s visible window couldn’t be located. Automatic opening will wait. You can open your puzzle here." }
         else if status == .ready { detail = "Your work has finished. Open your saved puzzle and choose when to return." }
         else if status == .idle { detail = "No Codex work is currently tracked. Open your saved puzzle, or send Codex a task after setup." }
@@ -324,12 +306,15 @@ func runEstimate() throws {
     }
 
     private func resetWorkTracking() {
+        do { try removeWorkSnapshot(workSnapshotURL()) }
+        catch { report(error); return }
         work.clear()
         sequencer = LifecycleSequencer()
         opening.clear()
         closeOpeningPrompt()
         UserDefaults.standard.removeObject(forKey: "interlude.workSnapshot")
         trackingProblem = nil
+        persistWork()
         updateWeb()
         showCurrent()
     }
@@ -418,6 +403,7 @@ func runEstimate() throws {
         let action: String = event.action
         let session: String = event.session
         let turn: String = event.turn
+        let previousInput: InputKind? = work.tasks.first(where: { $0.session == session && $0.turn == turn })?.input
         lastSignal = Date()
         UserDefaults.standard.set(lastSignal, forKey: "interlude.lastSignal")
         if host == nil { host = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first }
@@ -437,18 +423,25 @@ func runEstimate() throws {
             change = work.cancel(session, turn)
         case "wait":
             change = work.wait(session, turn)
+        case "question", "question-async", "approval":
+            guard let kind: InputKind = LifecycleAction(rawValue: action)?.inputKind else { throw LifecycleSequenceError.invalidSignal }
+            change = work.requestInput(session, turn, kind)
         case "resume":
+            guard !paused else { return }
             change = work.resume(session, turn)
         default: throw AntiBrainRotError.invalidInput("unknown action")
         }
-        if action == "start" && change != .none {
+        let answeredInput: Bool = previousInput != nil && work.tasks.first(where: { $0.session == session && $0.turn == turn })?.input == nil && (action == "start" || action == "resume")
+        if (action == "start" || answeredInput) && change != .none {
             let surface: OpeningSurface = window?.isVisible == true && window?.isOnActiveSpace == true && window?.occlusionState.contains(.visible) == true && presentation.intent == .visible && (presentation.displayMode == .companion || NSApp.isActive) ? .visible : .hidden
-            opening.register(OpeningTask(session: session, turn: turn), surface)
+            let task: OpeningTask = OpeningTask(session: session, turn: turn)
+            if answeredInput { opening.registerReply(task, surface) }
+            else { opening.register(task, surface) }
         }
         opening.synchronize(work.tasks, work.presentation)
         persistWork()
         if work.presentation != .playing { closeOpeningPrompt() }
-        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) status=\(self.work.update.status.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) ready_notices=\(self.work.update.pendingCount) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
+        logger.notice("event=signal action=\(action, privacy: .public) presentation=\(self.work.presentation.rawValue, privacy: .public) status=\(self.work.update.status.rawValue, privacy: .public) active_tasks=\(self.work.tasks.count) pending_notices=\(self.work.completionNotices.count) ready_notices=\(self.work.update.pendingCount) input_notices=\(self.work.update.inputCount) session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         switch change {
         case .open: try requestAutomaticOpening()
         case .refresh:
@@ -548,13 +541,23 @@ func runEstimate() throws {
         logger.notice("event=show state=working mode=\(self.presentation.displayMode.rawValue, privacy: .public) target_display=\(self.placement?.target.id ?? 0) actual_display=\(actualDisplay) host_display=\(self.placement?.hostID ?? 0) width=\(Int(window.frame.width)) height=\(Int(window.frame.height)) host_focused=\(self.host?.isActive == true) foreground_before=\(foregroundBefore) foreground_after=\(foregroundAfter)")
     }
 
-    /** Restore only within the same Codex process; a new host process starts a fresh work ledger. */
+    private func workSnapshotURL() throws -> URL {
+        guard let identifier: String = Bundle.main.bundleIdentifier else { throw AntiBrainRotError.missingResource("application identifier") }
+        let support: URL = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+        return support.appendingPathComponent(identifier, isDirectory: true).appendingPathComponent("work-snapshot.json")
+    }
+
+    /** Restore within the same Codex process; migrate the previous preference snapshot once. */
     private func restoreWork() throws {
-        guard !paused, let data: Data = UserDefaults.standard.data(forKey: "interlude.workSnapshot") else { return }
-        let snapshot: WorkSnapshot = try JSONDecoder().decode(WorkSnapshot.self, from: data)
-        guard (1...3).contains(snapshot.version) else { throw AntiBrainRotError.invalidInput("saved work status version") }
+        guard !paused else { return }
+        let snapshot: WorkSnapshot
+        if let saved: WorkSnapshot = try readWorkSnapshot(workSnapshotURL()) { snapshot = saved }
+        else if let legacy: Data = UserDefaults.standard.data(forKey: "interlude.workSnapshot") { snapshot = try JSONDecoder().decode(WorkSnapshot.self, from: legacy) }
+        else { return }
+        guard (1...4).contains(snapshot.version) else { throw AntiBrainRotError.invalidInput("saved work status version") }
         guard let app: NSRunningApplication = NSRunningApplication.runningApplications(withBundleIdentifier: codexBundleID).first(where: { $0.processIdentifier == snapshot.hostProcessID && (snapshot.hostLaunchDate == nil || $0.launchDate == snapshot.hostLaunchDate) }) else {
             UserDefaults.standard.removeObject(forKey: "interlude.workSnapshot")
+            try removeWorkSnapshot(workSnapshotURL())
             logger.notice("event=work_restored state=expired_host")
             return
         }
@@ -570,8 +573,9 @@ func runEstimate() throws {
     private func persistWork() {
         guard let host else { return }
         do {
-            let snapshot: WorkSnapshot = WorkSnapshot(version: 3, hostProcessID: host.processIdentifier, hostLaunchDate: host.launchDate, work: work, opening: opening, sequencer: sequencer)
-            UserDefaults.standard.set(try JSONEncoder().encode(snapshot), forKey: "interlude.workSnapshot")
+            let snapshot: WorkSnapshot = WorkSnapshot(version: 4, hostProcessID: host.processIdentifier, hostLaunchDate: host.launchDate, work: work, opening: opening, sequencer: sequencer)
+            try writeWorkSnapshot(snapshot, workSnapshotURL())
+            UserDefaults.standard.removeObject(forKey: "interlude.workSnapshot")
         } catch { report(error) }
     }
 
@@ -876,6 +880,17 @@ func runEstimate() throws {
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion return")); return }
             acknowledgeChosenCompletion(session, turn)
             returnFromGame()
+        case "answer-questions":
+            guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("question return")); return }
+            guard work.update.inputNotice?.session == session, work.update.inputNotice?.turn == turn else { logger.notice("event=input_return state=stale"); updateWeb(); return }
+            if presentation.displayMode == .companion { focusHost() }
+            else { hide(true) }
+        case "input-visible":
+            guard let session: String = body["session"], let turn: String = body["turn"],
+                  work.update.inputNotice?.session == session, work.update.inputNotice?.turn == turn,
+                  window?.isVisible == true, window?.isOnActiveSpace == true, window?.isMiniaturized == false,
+                  window?.occlusionState.contains(.visible) == true, presentation.intent == .visible else { logger.notice("event=input_receipt state=stale"); return }
+            logger.notice("event=input_visible session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
         case "ready-visible":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion receipt")); return }
             guard window?.isVisible == true, window?.isOnActiveSpace == true, window?.isMiniaturized == false, window?.occlusionState.contains(.visible) == true, presentation.intent == .visible, work.tasks.isEmpty, work.update.notice == CompletionNotice(session: session, turn: turn) else { logger.notice("event=ready_receipt state=stale"); return }

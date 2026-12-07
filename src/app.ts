@@ -3,10 +3,10 @@ import { themes, parseThemeSelection, type ThemeSelection } from "./themes";
 import { makeThought } from "./thoughts";
 import { answerQuiz, drawQuiz, parseQuizDeck, questionForRound, type ChoiceIndex, type QuizDeck, type QuizDraw, type QuizQuestion } from "./quiz";
 import { parseGameKind, parseGameMode, parseRound, type GameMode, type RoundState } from "./round-state";
-import { parseWorkUpdate, workLabel, type CompletionNotice, type GameUpdate } from "./work-state";
+import { inputLabel, parseWorkUpdate, workLabel, type CompletionNotice, type GameUpdate, type InputNotice } from "./work-state";
 import { localDay, parseStreak, recentDays, recordDay, streakSummary, type StreakLedger, type StreakSummary } from "./streaks";
 
-type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "return-ready" | "ready-visible" | "open-source" | "toggle-video"; detail?: string; session?: string; turn?: string };
+type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "return-ready" | "ready-visible" | "answer-questions" | "input-visible" | "open-source" | "toggle-video"; detail?: string; session?: string; turn?: string };
 type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void; setDisplayMode: (mode: "single" | "companion") => void; setVideoVisible: (visible: boolean) => void; setSurfaceVisible: (visible: boolean) => void } };
 type RecoveryScreen = { title: string; description: string; actionLabel: string; action: () => void; backLabel: string; back: () => void };
 type StoredValue<T> = { key: string; label: string; parse: (raw: string | null) => T; accept: (value: T) => void; resetLabel: string; reset: () => void; back: () => void };
@@ -25,6 +25,8 @@ let quizDeck: QuizDeck = parseQuizDeck(null);
 let videoVisible: boolean = true;
 let surfaceVisible: boolean = false;
 let receiptedReady: string | null = null;
+let receiptedInput: string | null = null;
+let announcedInput: string | null = null;
 let displayMode: "single" | "companion" = "single";
 let revealed: number[] = [];
 let selected: number | null = null;
@@ -252,7 +254,7 @@ function focusedControl(): string | null {
     const value: string | null = active.getAttribute(attribute);
     if (value !== null && /^-?\d+$/.test(value)) return `[${attribute}="${value}"]`;
   }
-  for (const name of ["back", "skip", "tone-toggle", "next", "settings-button", "streak-button", "video-toggle", "theme-choice", "fullscreen-toggle", "keep-playing", "switch-ready"]) if (active.classList.contains(name)) return `.${name}`;
+  for (const name of ["back", "skip", "tone-toggle", "next", "settings-button", "streak-button", "video-toggle", "theme-choice", "fullscreen-toggle", "answer-questions", "keep-playing", "switch-ready"]) if (active.classList.contains(name)) return `.${name}`;
   return null;
 }
 
@@ -378,7 +380,7 @@ function syncWorkState(): void {
   const pendingCount: number = workUpdate?.pendingCount ?? 0;
   const readyKey: string | null = completionNotice === null ? null : `${completionNotice.session}:${completionNotice.turn}`;
   const label: HTMLElement | null = document.querySelector(".work-label");
-  if (label) label.textContent = workLabel(workUpdate?.status ?? "idle");
+  if (label) label.textContent = workUpdate?.inputNotice ? inputLabel(workUpdate.inputNotice, workUpdate.inputCount) : workLabel(workUpdate?.status ?? "idle");
   const workStatus: HTMLElement | null = document.querySelector(".work-status");
   if (workStatus) workStatus.dataset.status = workUpdate?.status ?? "idle";
   document.querySelector(".work-status")?.classList.toggle("finished", finished);
@@ -400,6 +402,44 @@ function syncWorkState(): void {
     receiptedReady = readyKey;
     native({ action: "ready-visible", session: completionNotice.session, turn: completionNotice.turn });
   }
+  syncInputNotice();
+  const slot: HTMLElement | null = document.querySelector(".ready-slot");
+  if (slot) slot.hidden = !show && workUpdate?.inputNotice == null;
+}
+
+function syncInputNotice(): void {
+  const notice: InputNotice | null = workUpdate?.inputNotice ?? null;
+  const prompt: HTMLElement | null = document.querySelector(".question-prompt");
+  if (!prompt) return;
+  prompt.hidden = notice === null;
+  if (notice === null) { receiptedInput = null; announcedInput = null; return; }
+  const title: HTMLElement | null = prompt.querySelector(".question-title");
+  if (title) title.textContent = inputLabel(notice, workUpdate?.inputCount ?? 0);
+  const action: HTMLElement | null = prompt.querySelector(".answer-questions");
+  if (action) action.textContent = notice.kind === "approval" ? "Review in Codex" : "Answer in Codex";
+  const key: string = `${notice.session}:${notice.turn}:${notice.kind}`;
+  if (announcedInput !== key) { prompt.classList.add("arrived"); announcedInput = key; }
+  if (surfaceVisible && receiptedInput !== key) {
+    receiptedInput = key;
+    native({ action: "input-visible", session: notice.session, turn: notice.turn });
+  }
+}
+
+function answerQuestions(): void {
+  const notice: InputNotice | null = workUpdate?.inputNotice ?? null;
+  if (notice === null) return;
+  native({ action: "answer-questions", session: notice.session, turn: notice.turn });
+}
+
+function questionsPrompt(): HTMLElement {
+  const prompt: HTMLElement = element("aside", "work-notice question-prompt", "");
+  prompt.hidden = true;
+  const copy: HTMLElement = element("div", "ready-copy", "");
+  copy.setAttribute("role", "status");
+  copy.setAttribute("aria-live", "polite");
+  copy.append(element("p", "ready-title question-title", "Codex has questions"));
+  prompt.append(copy, button("Answer in Codex", "switch-ready answer-questions", answerQuestions));
+  return prompt;
 }
 
 function keepPlaying(): void {
@@ -420,7 +460,8 @@ function switchFromReady(): void {
 
 function readyPrompt(): HTMLElement {
   const slot: HTMLElement = element("div", "ready-slot", "");
-  const prompt: HTMLElement = element("aside", "ready-prompt", "");
+  slot.hidden = true;
+  const prompt: HTMLElement = element("aside", "work-notice ready-prompt", "");
   prompt.hidden = true;
   const copy: HTMLElement = element("div", "ready-copy", "");
   copy.setAttribute("role", "status");
@@ -429,7 +470,7 @@ function readyPrompt(): HTMLElement {
   const actions: HTMLElement = element("div", "ready-actions", "");
   actions.append(button("Keep playing", "keep-playing", keepPlaying), button("Switch to Codex", "switch-ready", switchFromReady));
   prompt.append(copy, actions);
-  slot.append(prompt);
+  slot.append(prompt, questionsPrompt());
   return slot;
 }
 
@@ -791,7 +832,7 @@ setDisplayMode(mode: "single" | "companion"): void {
 setSurfaceVisible(visible: boolean): void {
   if (typeof visible !== "boolean") throw new Error("The surface visibility is invalid.");
   surfaceVisible = visible;
-  if (!visible) receiptedReady = null;
+  if (!visible) { receiptedReady = null; receiptedInput = null; }
   if (recovery === null) syncWorkState();
 } };
 

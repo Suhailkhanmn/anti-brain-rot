@@ -7,7 +7,7 @@ import { drawQuiz, parseQuizDeck } from "../dist/quiz.mjs";
 import { openingQuizQuestionId } from "../dist/quiz-questions.mjs";
 
 const source = await readFile(new URL("../dist/app.mjs", import.meta.url), "utf8");
-const idle = {status:"idle",context:null,estimatedSeconds:null,activeCount:0,waitingCount:0,notice:null,pendingCount:0};
+const idle = {status:"idle",context:null,estimatedSeconds:null,activeCount:0,waitingCount:0,inputCount:0,inputNotice:null,notice:null,pendingCount:0};
 const working = {...idle,status:"working",context:{session:"fixture",turn:"one",seconds:120,state:"working"},estimatedSeconds:120,activeCount:1};
 
 /** An inert DOM and native bridge exercise application event handlers without a browser or user stores. */
@@ -140,4 +140,35 @@ test("Ready buttons bind their explicit action to the current completion without
   assert.deepEqual(JSON.parse(JSON.stringify(app.messages.at(-1))), { action: "acknowledge-ready", ...notice });
   app.bridge.update(working);
   assert.equal(app.find(".ready-prompt").hidden, true);
+});
+
+test("question notices persist during async work, return without acknowledging Ready, and clear after an answer", () => {
+  const saved = fixtures();
+  const app = harness(saved, { read: new Set(), write: new Set() });
+  const notice = {session:"question-chat",turn:"one",kind:"async-question"};
+  const pending = {...working,status:"attention",inputCount:1,inputNotice:notice};
+  app.bridge.update(pending);
+  assert.equal(app.find(".question-prompt").hidden, false);
+  assert.equal(app.find(".ready-slot").hidden, false);
+  assert.equal(app.find(".question-title").textContent, "Codex has questions");
+  assert.equal(app.find(".work-label").textContent, "Codex has questions");
+  assert.equal(app.find(".ready-prompt").hidden, true);
+  app.bridge.setSurfaceVisible(true);
+  assert.equal(app.messages.filter(message=>message.action==="input-visible").length, 1);
+  app.bridge.update(pending);
+  assert.equal(app.find(".question-prompt").hidden, false);
+  app.byText("Answer in Codex").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.messages.at(-1))), {action:"answer-questions",session:notice.session,turn:notice.turn});
+  assert.equal(app.find(".question-prompt").hidden, false);
+  assert.equal(app.messages.some(message=>message.action==="acknowledge-ready"), false);
+  app.bridge.update({...pending,inputNotice:{...notice,kind:"approval"},inputCount:2});
+  assert.equal(app.find(".question-title").textContent, "Codex needs your input");
+  assert.ok(app.byText("Review in Codex"));
+  app.bridge.update(working);
+  assert.equal(app.find(".question-prompt").hidden, true);
+  assert.equal(app.find(".ready-slot").hidden, true);
+  app.bridge.update({...idle,status:"ready",notice:{session:"question-chat",turn:"one"},pendingCount:1});
+  assert.equal(app.find(".ready-prompt").hidden, false);
+  assert.equal(app.find(".question-prompt").hidden, true);
+  assert.equal(app.stored.get("interlude.round.sudoku"), saved.get("interlude.round.sudoku"));
 });

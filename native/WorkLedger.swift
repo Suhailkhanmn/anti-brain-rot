@@ -21,6 +21,18 @@ enum WorkStatus: String, Codable {
     case ready
 }
 
+enum InputKind: String, Codable {
+    case question
+    case asyncQuestion = "async-question"
+    case approval
+}
+
+struct InputNotice: Codable, Equatable {
+    let session: String
+    let turn: String
+    let kind: InputKind
+}
+
 enum PresentationChange: Equatable {
     case open
     case refresh
@@ -33,8 +45,10 @@ struct WorkContext: Codable, Equatable {
     let turn: String
     var seconds: Int?
     var state: WorkPhase
+    var requests: [InputKind]?
+    var input: InputKind? { requests?.last }
 
-    enum CodingKeys: String, CodingKey { case session, turn, seconds, state }
+    enum CodingKeys: String, CodingKey { case session, turn, seconds, state, requests }
 
     func encode(to encoder: Encoder) throws {
         var values: KeyedEncodingContainer<CodingKeys> = encoder.container(keyedBy: CodingKeys.self)
@@ -42,6 +56,7 @@ struct WorkContext: Codable, Equatable {
         try values.encode(turn, forKey: .turn)
         try values.encode(seconds, forKey: .seconds)
         try values.encode(state, forKey: .state)
+        try values.encode(requests, forKey: .requests)
     }
 }
 
@@ -56,10 +71,12 @@ struct GameUpdate: Encodable {
     let estimatedSeconds: Int?
     let activeCount: Int
     let waitingCount: Int
+    let inputCount: Int
+    let inputNotice: InputNotice?
     let notice: CompletionNotice?
     let pendingCount: Int
 
-    enum CodingKeys: String, CodingKey { case status, context, estimatedSeconds, activeCount, waitingCount, notice, pendingCount }
+    enum CodingKeys: String, CodingKey { case status, context, estimatedSeconds, activeCount, waitingCount, inputCount, inputNotice, notice, pendingCount }
 
     func encode(to encoder: Encoder) throws {
         var values: KeyedEncodingContainer<CodingKeys> = encoder.container(keyedBy: CodingKeys.self)
@@ -68,6 +85,8 @@ struct GameUpdate: Encodable {
         try values.encode(estimatedSeconds, forKey: .estimatedSeconds)
         try values.encode(activeCount, forKey: .activeCount)
         try values.encode(waitingCount, forKey: .waitingCount)
+        try values.encode(inputCount, forKey: .inputCount)
+        try values.encode(inputNotice, forKey: .inputNotice)
         try values.encode(notice, forKey: .notice)
         try values.encode(pendingCount, forKey: .pendingCount)
     }
@@ -86,8 +105,9 @@ struct WorkLedger: Codable {
     var update: GameUpdate {
         let working: [WorkContext] = tasks.filter({ $0.state == .working })
         let waitingCount: Int = tasks.filter({ $0.state == .waiting }).count
-        let status: WorkStatus = waitingCount > 0 ? .attention : !working.isEmpty ? .working : completionNotices.isEmpty ? .idle : .ready
-        return GameUpdate(status: status, context: current, estimatedSeconds: working.compactMap({ $0.seconds }).max(), activeCount: tasks.count, waitingCount: waitingCount, notice: tasks.isEmpty ? completionNotices.last : nil, pendingCount: tasks.isEmpty ? completionNotices.count : 0)
+        let inputs: [InputNotice] = tasks.flatMap({ task in (task.requests ?? []).map({ InputNotice(session: task.session, turn: task.turn, kind: $0) }) })
+        let status: WorkStatus = waitingCount > 0 || !inputs.isEmpty ? .attention : !working.isEmpty ? .working : completionNotices.isEmpty ? .idle : .ready
+        return GameUpdate(status: status, context: current, estimatedSeconds: working.compactMap({ $0.seconds }).max(), activeCount: tasks.count, waitingCount: waitingCount, inputCount: inputs.count, inputNotice: inputs.last, notice: tasks.isEmpty ? completionNotices.last : nil, pendingCount: tasks.isEmpty ? completionNotices.count : 0)
     }
 
     var current: WorkContext? {
@@ -96,15 +116,21 @@ struct WorkLedger: Codable {
         guard let completed, completionNotices.contains(CompletionNotice(session: completed.session, turn: completed.turn)) else { return nil }
         return completed
     }
-    private var needsAttention: Bool { tasks.contains(where: { $0.state == .waiting }) }
+    private var needsAttention: Bool { tasks.contains(where: { $0.state == .waiting || $0.input != nil }) }
 
     mutating func start(_ session: String, _ turn: String) -> PresentationChange {
-        if tasks.contains(where: { $0.session == session && $0.turn == turn }) { return .none }
+        if let index: Int = tasks.firstIndex(where: { $0.session == session && $0.turn == turn }) {
+            guard tasks[index].requests?.contains(.asyncQuestion) == true else { return .none }
+            tasks[index].requests = tasks[index].requests?.filter({ $0 != .asyncQuestion })
+            tasks[index].state = tasks[index].input == nil ? .working : .waiting
+            if presentation == .attention && !needsAttention { presentation = .playing; return .open }
+            return .refresh
+        }
         visibleCompletion = nil
         completionNotices.removeAll(where: { $0.session == session })
         if completed?.session == session { completed = nil }
         tasks.removeAll(where: { $0.session == session })
-        tasks.append(WorkContext(session: session, turn: turn, seconds: nil, state: .working))
+        tasks.append(WorkContext(session: session, turn: turn, seconds: nil, state: .working, requests: nil))
         if (presentation == .ready || presentation == .dismissed) && !needsAttention {
             presentation = .playing
             return .open
@@ -129,10 +155,21 @@ struct WorkLedger: Codable {
         return .hide
     }
 
+    /** Human input stays visible in the puzzle; async questions can coexist with working model requests. */
+    mutating func requestInput(_ session: String, _ turn: String, _ kind: InputKind) -> PresentationChange {
+        guard let index: Int = tasks.firstIndex(where: { $0.session == session && $0.turn == turn }) else { return .none }
+        tasks[index].requests = (tasks[index].requests ?? []).filter({ $0 != kind }) + [kind]
+        if kind != .asyncQuestion { tasks[index].state = .waiting }
+        if presentation == .playing { presentation = .attention }
+        return .refresh
+    }
+
     /** A new model request means the tool or approval boundary has ended and this turn is working again. */
     mutating func resume(_ session: String, _ turn: String) -> PresentationChange {
-        guard let index: Int = tasks.firstIndex(where: { $0.session == session && $0.turn == turn }), tasks[index].state == .waiting else { return .none }
+        guard let index: Int = tasks.firstIndex(where: { $0.session == session && $0.turn == turn }) else { return start(session, turn) }
+        guard tasks[index].state == .waiting else { return .none }
         tasks[index].state = .working
+        tasks[index].requests = tasks[index].requests?.filter({ $0 == .asyncQuestion })
         if presentation == .attention && !needsAttention {
             presentation = .playing
             return .open
@@ -143,6 +180,7 @@ struct WorkLedger: Codable {
     mutating func finish(_ session: String, _ turn: String) -> PresentationChange {
         guard var context: WorkContext = remove(session, turn) else { return .none }
         context.state = .finished
+        context.requests = nil
         completed = context
         completionNotices.append(CompletionNotice(session: session, turn: turn))
         if tasks.isEmpty {
