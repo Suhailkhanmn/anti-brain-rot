@@ -18,7 +18,7 @@ private enum VideoSurface {
     private let title: NSTextField = NSTextField(labelWithString: "")
     private let detail: NSTextField = NSTextField(wrappingLabelWithString: "")
     private let spinner: NSProgressIndicator = NSProgressIndicator()
-    private let retry: NSButton = NSButton(title: "Retry video", target: nil, action: nil)
+    private let retry: NSButton = NSButton(title: "Retry Brain rot video", target: nil, action: nil)
     private let logger: Logger = Logger(subsystem: "com.suhail.interlude", category: "video")
     private var started: Bool = false
     private var suspended: Bool = true
@@ -140,16 +140,16 @@ private enum VideoSurface {
         detail.isHidden = true
         switch next {
         case .paused:
-            title.stringValue = "Video paused"
+            title.stringValue = "Brain rot video paused"
             detail.stringValue = "It resumes when Codex starts working."
             detail.isHidden = false
         case .loading:
-            title.stringValue = "Loading video…"
+            title.stringValue = "Loading Brain rot video…"
             spinner.isHidden = false
             spinner.startAnimation(self)
         case .playing: cover.isHidden = true
         case .failed(let message):
-            title.stringValue = "Video couldn’t load."
+            title.stringValue = "Brain rot video couldn’t load."
             detail.stringValue = message
             detail.isHidden = false
             retry.isHidden = false
@@ -180,7 +180,7 @@ private enum VideoSurface {
             render(.playing)
             logger.notice("event=video_playing provider=youtube muted=\(body["muted"] ?? "unknown", privacy: .public) volume=\(body["volume"] ?? "unknown", privacy: .public) seconds=\(body["seconds"] ?? "unknown", privacy: .public) rate=\(body["rate"] ?? "unknown", privacy: .public)")
         case "playback-rate": logger.notice("event=video_rate provider=youtube rate=\(body["rate"] ?? "unknown", privacy: .public)")
-        case "error": showFailure(NSError(domain: "AntiBrainRot.Video", code: Int(body["code"] ?? "") ?? -1, userInfo: [NSLocalizedDescriptionKey: body["detail"] ?? "YouTube could not play this video."]))
+        case "error": showFailure(NSError(domain: "AntiBrainRot.Video", code: Int(body["code"] ?? "") ?? -1, userInfo: [NSLocalizedDescriptionKey: body["detail"] ?? "YouTube could not play the Brain rot video."]))
         default: logger.error("event=video_message_invalid")
         }
     }
@@ -188,7 +188,7 @@ private enum VideoSurface {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { showFailure(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { showFailure(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        showFailure(NSError(domain: "AntiBrainRot.Video", code: 1, userInfo: [NSLocalizedDescriptionKey: "The video player stopped. Retry the video."]))
+        showFailure(NSError(domain: "AntiBrainRot.Video", code: 1, userInfo: [NSLocalizedDescriptionKey: "The Brain rot video stopped. Try again."]))
     }
 
     private func showFailure(_ error: Error) {

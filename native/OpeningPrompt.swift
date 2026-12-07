@@ -45,13 +45,13 @@ import AppKit
         actions.distribution = .fillEqually
         let content: NSStackView = NSStackView(views: [title, countdown])
         if disclosesVideo {
-            let note: NSTextField = NSTextField(wrappingLabelWithString: "YouTube video uses the internet. Starts at 2× with sound at 100% player volume. Hide video anytime.")
+            let note: NSTextField = NSTextField(wrappingLabelWithString: "Brain rot video uses YouTube and the internet. Starts at 2× with sound at 100% player volume. Hide it anytime.")
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             content.addArrangedSubview(note)
-            let videoChoice: NSButton = NSButton(checkboxWithTitle: "Include video", target: self, action: #selector(chooseVideo(_:)))
+            let videoChoice: NSButton = NSButton(checkboxWithTitle: "Include Brain rot video", target: self, action: #selector(chooseVideo(_:)))
             videoChoice.state = .on
-            videoChoice.setAccessibilityLabel("Include optional YouTube video with sound")
+            videoChoice.setAccessibilityLabel("Include optional Brain rot video from YouTube with sound")
             content.addArrangedSubview(videoChoice)
         }
         content.addArrangedSubview(actions)

@@ -81,9 +81,9 @@ function syncFullscreen(): void {
 function syncVideoToggle(): void {
   const control: HTMLButtonElement | null = document.querySelector(".video-toggle");
   if (!control) return;
-  control.textContent = videoVisible ? "Hide video" : "Show video";
+  control.textContent = videoVisible ? "Hide Brain rot video" : "Show Brain rot video";
   control.setAttribute("aria-pressed", String(videoVisible));
-  control.setAttribute("aria-label", videoVisible ? "Hide video" : "Show video");
+  control.setAttribute("aria-label", videoVisible ? "Hide Brain rot video" : "Show Brain rot video");
 }
 
 function reportStorageError(error: unknown): void {
@@ -722,7 +722,7 @@ function render(): void {
   settings.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="9" cy="18" r="2" fill="var(--bg)"/></svg>';
   const back: HTMLButtonElement = button("Codex ↗", "back", (): void => native({ action: "dismiss" }));
   back.setAttribute("aria-label", "Back to Codex");
-  actions.append(streakButton, button("Hide video", "video-toggle", (): void => native({ action: "toggle-video" })), settings, back);
+  actions.append(streakButton, button("Hide Brain rot video", "video-toggle", (): void => native({ action: "toggle-video" })), settings, back);
   header.append(brand, actions);
   root.append(header);
   const strip: HTMLElement = element("div", "work-strip", "");

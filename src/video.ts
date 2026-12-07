@@ -31,7 +31,7 @@ function failed(detail: string, code: string): void {
 
 function awaitPlayback(): void {
   if (deadline !== null) return;
-  deadline = setTimeout((): void => failed("The video is taking too long to start. Check your connection and retry.", "-4"), 15000);
+  deadline = setTimeout((): void => failed("The Brain rot video is taking too long to start. Check your connection and retry.", "-4"), 15000);
 }
 
 function play(): void {
@@ -72,10 +72,10 @@ videoWindow.onYouTubeIframeAPIReady = (): void => {
         if (event.data === 3 && visible) { awaitPlayback(); notify({ action: "buffering" }); }
       },
       onPlaybackRateChange(event: StateEvent): void { notify({ action: "playback-rate", rate: String(event.data) }); },
-      onAutoplayBlocked(): void { failed("YouTube blocked playback. Retry the video to start it again.", "-5"); },
+      onAutoplayBlocked(): void { failed("YouTube blocked playback. Retry Brain rot video to start it again.", "-5"); },
       onError(event: StateEvent): void {
-        const messages: Record<number, string> = { 5: "This browser couldn’t play the video.", 100: "This Subway Surfers video is no longer available.", 101: "YouTube has disabled embedded playback for this video.", 150: "YouTube has disabled embedded playback for this video.", 153: "YouTube couldn’t verify this player’s app identity." };
-        failed(messages[event.data] ?? `YouTube couldn’t play the video (error ${event.data}).`, String(event.data));
+        const messages: Record<number, string> = { 5: "This browser couldn’t play the Brain rot video.", 100: "This Brain rot video is no longer available.", 101: "YouTube has disabled embedded playback for this Brain rot video.", 150: "YouTube has disabled embedded playback for this Brain rot video.", 153: "YouTube couldn’t verify this player’s app identity." };
+        failed(messages[event.data] ?? `YouTube couldn’t play the Brain rot video (error ${event.data}).`, String(event.data));
       }
     }
   });
@@ -85,7 +85,7 @@ window.addEventListener("error", (event: ErrorEvent): void => failed(event.messa
 // Fetch the embed and API together instead of waiting for the API before creating the iframe.
 const frame: HTMLIFrameElement = document.createElement("iframe");
 frame.id = "player";
-frame.title = "Subway Surfers gameplay";
+frame.title = "Brain rot video";
 frame.width = "100%";
 frame.height = "100%";
 frame.allow = "autoplay; encrypted-media; picture-in-picture";
