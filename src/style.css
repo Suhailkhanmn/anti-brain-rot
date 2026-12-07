@@ -80,7 +80,6 @@ button, select { scroll-margin: 10px; }
 .ready-slot { width: min(100%, 600px); min-height: 64px; padding-inline: 6px; align-self: end; }
 .work-notice { --notice-highlight: var(--success); display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 10px 0; border-top: 1px solid var(--line); }
 .work-notice[hidden], .ready-slot[hidden] { display: none; }
-.work-notice.arrived { animation: arrive .3s ease-out; }
 .work-notice.arrived .switch-ready { animation: notice-highlight 1.2s ease-out; }
 .ready-title { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 1.5; font-weight: 600; margin: 0; }
 .ready-title::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--success); flex: 0 0 auto; }
