@@ -13,6 +13,9 @@ struct CompanionStatus {
     private var window: NSWindow?
     private var openPuzzle: (@MainActor () -> Void)?
     private var resetTracking: (@MainActor () -> Void)?
+    private var titleField: NSTextField?
+    private var detailField: NSTextField?
+    private var signalField: NSTextField?
 
     func show(_ status: CompanionStatus, _ onOpenPuzzle: @escaping @MainActor () -> Void, _ onResetTracking: @escaping @MainActor () -> Void) {
         openPuzzle = onOpenPuzzle
@@ -28,9 +31,11 @@ struct CompanionStatus {
         content.translatesAutoresizingMaskIntoConstraints = false
         let title: NSTextField = NSTextField(labelWithString: status.title)
         title.font = .systemFont(ofSize: 25, weight: .semibold)
+        titleField = title
         let detail: NSTextField = NSTextField(wrappingLabelWithString: status.detail)
         detail.font = .systemFont(ofSize: 14)
         detail.textColor = .secondaryLabelColor
+        detailField = detail
         content.addArrangedSubview(title)
         content.addArrangedSubview(detail)
         if let problem: String = status.installationProblem {
@@ -46,18 +51,11 @@ struct CompanionStatus {
             reset.bezelStyle = .rounded
             content.addArrangedSubview(reset)
         }
-        if let signal: Date = status.lastSignal {
-            let date: String = DateFormatter.localizedString(from: signal, dateStyle: .medium, timeStyle: .short)
-            let freshness: NSTextField = NSTextField(wrappingLabelWithString: "Last Codex signal: \(date)")
-            freshness.font = .systemFont(ofSize: 12)
-            freshness.textColor = .secondaryLabelColor
-            content.addArrangedSubview(freshness)
-        } else {
-            let setup: NSTextField = NSTextField(wrappingLabelWithString: "Setup not verified. After installing, review the seven local hooks in Codex using /hooks, then restart Codex once. This app never approves Codex actions.")
-            setup.font = .systemFont(ofSize: 12)
-            setup.textColor = .secondaryLabelColor
-            content.addArrangedSubview(setup)
-        }
+        let freshness: NSTextField = NSTextField(wrappingLabelWithString: signalText(status.lastSignal))
+        freshness.font = .systemFont(ofSize: 12)
+        freshness.textColor = .secondaryLabelColor
+        signalField = freshness
+        content.addArrangedSubview(freshness)
         let open: NSButton = NSButton(title: "Open saved puzzle", target: self, action: #selector(openSavedPuzzle))
         open.isEnabled = status.installationProblem == nil
         open.bezelStyle = .rounded
@@ -81,6 +79,20 @@ struct CompanionStatus {
         window = panel
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /** Refresh an already-open status surface without presenting or activating it. */
+    func refresh(_ status: CompanionStatus) {
+        guard window?.isVisible == true else { return }
+        titleField?.stringValue = status.title
+        detailField?.stringValue = status.detail
+        signalField?.stringValue = signalText(status.lastSignal)
+    }
+
+    private func signalText(_ signal: Date?) -> String {
+        guard let signal else { return "Setup not verified. After installing, review the seven local hooks in Codex using /hooks, then restart Codex once. This app never approves Codex actions." }
+        let date: String = DateFormatter.localizedString(from: signal, dateStyle: .medium, timeStyle: .short)
+        return "Last Codex signal: \(date)"
     }
 
     func close() { window?.orderOut(nil) }

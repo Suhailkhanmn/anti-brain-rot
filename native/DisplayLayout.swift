@@ -14,6 +14,23 @@ struct DisplayPlacement: Equatable {
     let target: DisplayArea
 }
 
+struct DisplayGeometry: Equatable {
+    let id: UInt32
+    let frame: CGRect
+}
+
+/** Dock/menu changes and native fullscreen alter usable bounds without changing the monitor arrangement. */
+func displayGeometry(_ displays: [DisplayArea]) -> [DisplayGeometry] {
+    displays.map({ DisplayGeometry(id: $0.id, frame: $0.frame) }).sorted(by: { $0.id < $1.id })
+}
+
+@MainActor func currentDisplayAreas() -> [DisplayArea] {
+    NSScreen.screens.compactMap { screen in
+        guard let number: NSNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+        return DisplayArea(id: number.uint32Value, frame: screen.frame, usableFrame: screen.visibleFrame)
+    }
+}
+
 enum DisplayLayoutError: Error {
     case noDisplays
     case codexWindowUnavailable
@@ -48,10 +65,7 @@ func frontmostHostFrame(_ orderedFrames: [CGRect], _ displays: [DisplayArea]) th
 }
 
 @MainActor func currentDisplayPlacement(_ hostPID: pid_t?, _ previousTarget: UInt32?) throws -> DisplayPlacement {
-    let displays: [DisplayArea] = NSScreen.screens.compactMap { screen in
-        guard let number: NSNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
-        return DisplayArea(id: number.uint32Value, frame: screen.frame, usableFrame: screen.visibleFrame)
-    }
+    let displays: [DisplayArea] = currentDisplayAreas()
     if displays.count == 1 { return try chooseDisplay(displays, nil, previousTarget) }
     guard let hostPID, let primary: NSScreen = NSScreen.screens.first,
           let windows: [[String: Any]] = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { throw DisplayLayoutError.codexWindowUnavailable }

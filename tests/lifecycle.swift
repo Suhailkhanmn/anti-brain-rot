@@ -175,6 +175,18 @@ func tryCheck(_ operation: () throws -> Bool) -> Bool { do { return try operatio
         precondition((try? chooseDisplay([left, upper], CGRect(x: -100, y: 920, width: 1000, height: 800), 2))?.target.id == 1)
         do { _ = try chooseDisplay([left, right], nil, nil); preconditionFailure("Missing host bounds must be explicit") }
         catch DisplayLayoutError.codexWindowUnavailable {}
+        let dockChanged: DisplayArea = DisplayArea(id: right.id, frame: right.frame, usableFrame: right.frame)
+        precondition(displayGeometry([left, right]) == displayGeometry([dockChanged, left]))
+        precondition(displayGeometry([left, right]) != displayGeometry([left]))
+        let movedMonitor: DisplayArea = DisplayArea(id: right.id, frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), usableFrame: right.usableFrame)
+        precondition(displayGeometry([left, right]) != displayGeometry([left, movedMonitor]))
+        var manualFullscreen: WindowPresentation = WindowPresentation(prefersFullscreen: true)
+        _ = execute(manualFullscreen.showCompanion(), &manualFullscreen)
+        precondition(execute(manualFullscreen.toggleFullscreen(), &manualFullscreen) == [.enterFullscreen])
+        manualFullscreen.didEnterFullscreen()
+        if displayGeometry([left, right]) != displayGeometry([left, dockChanged]) { _ = manualFullscreen.showCompanion() }
+        precondition(manualFullscreen.phase == .fullscreen && manualFullscreen.displayMode == .single && manualFullscreen.reconcile().isEmpty)
+        print("Topology checks passed: menu/Dock/fullscreen usable-area changes preserve manual fullscreen; monitor connection/arrangement changes remain distinct.")
         let smallFront: CGRect = CGRect(x: 20, y: 20, width: 280, height: 240)
         let largeBehind: CGRect = CGRect(x: 1500, y: 20, width: 1400, height: 900)
         let frontSelection: CGRect = try frontmostHostFrame([smallFront, largeBehind], [left, right])

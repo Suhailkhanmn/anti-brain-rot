@@ -2,7 +2,7 @@
 
 A little play while Codex works. Solve a small puzzle, keep your place, and choose when to return.
 
-Version 2.0.0 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
+Version 2.0.1 is a **source alpha for manual Codex desktop installation**. It targets Apple Silicon Macs running macOS 14 or later. A local source build is not a notarized consumer download.
 
 ## The ritual
 

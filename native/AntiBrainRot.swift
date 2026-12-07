@@ -133,6 +133,7 @@ func runEstimate() throws {
     private var trackingProblem: String?
     private var installationProblem: String?
     private var routingDeferred: Bool = false
+    private var lastDisplayGeometry: [DisplayGeometry] = []
     private var windowReconciliationScheduled: Bool = false
     private var lastSignal: Date?
     private var rejectionLogWindow: TimeInterval = 0
@@ -153,6 +154,7 @@ func runEstimate() throws {
         presentation = WindowPresentation(prefersFullscreen: preference == nil || UserDefaults.standard.bool(forKey: "interlude.fullscreen"))
         lastSignal = UserDefaults.standard.object(forKey: "interlude.lastSignal") as? Date
         do { try restoreWork() } catch { trackingProblem = "Saved work tracking couldn’t be read. Reset tracking to resume automatic games; puzzles and streaks stay saved."; logger.error("event=work_restore_failed detail=\(String(describing: error), privacy: .private)") }
+        lastDisplayGeometry = displayGeometry(currentDisplayAreas())
         configureMenu()
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeSpaceChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
@@ -185,6 +187,7 @@ func runEstimate() throws {
                         try receive(AuthenticatedEvent(action: effect.action.rawValue, session: effect.session, turn: effect.turn, seconds: effect.seconds))
                     }
                     persistWork()
+                    statusSurface.refresh(currentStatus())
                 } catch { report(error) }
             }
 
@@ -272,6 +275,10 @@ func runEstimate() throws {
 
     @objc private func toggleFullscreen() {
         guard window?.isVisible == true else { return }
+        routingDeferred = false
+        opening.presentManually()
+        closeOpeningPrompt()
+        persistWork()
         window?.collectionBehavior = [.fullScreenPrimary]
         apply(presentation.toggleFullscreen())
         syncFullscreen()
@@ -283,6 +290,7 @@ func runEstimate() throws {
         UserDefaults.standard.set(paused, forKey: "interlude.paused")
         statusItem?.menu?.item(withTag: 1)?.title = paused ? "Resume automatic games" : "Pause automatic games"
         if paused { opening.clear(); closeOpeningPrompt(); work.clear(); persistWork(); hide(true) }
+        statusSurface.refresh(currentStatus())
     }
 
     @objc private func quitApp() {
@@ -298,10 +306,21 @@ func runEstimate() throws {
             updateWeb()
             return
         }
-        let title: String = paused ? "Automatic games are paused." : work.tasks.isEmpty ? "Your next little break." : "Codex has work in progress."
-        let detail: String = routingDeferred ? "Codex’s visible window couldn’t be located. Automatic opening will wait. You can open your puzzle here." : paused ? "Open a saved puzzle anytime. Resume automatic games from the menu bar when you want them." : work.tasks.isEmpty ? "No Codex work is currently tracked. Open your saved puzzle, or send Codex a task after setup." : "Open your saved puzzle here, or keep working in Codex."
         logger.notice("event=manual_status state=\(self.paused ? "paused" : "available", privacy: .public)")
-        statusSurface.show(CompanionStatus(title: title, detail: detail, lastSignal: lastSignal, trackingProblem: trackingProblem, installationProblem: installationProblem), { [weak self] in self?.showManually() }, { [weak self] in self?.resetWorkTracking() })
+        statusSurface.show(currentStatus(), { [weak self] in self?.showManually() }, { [weak self] in self?.resetWorkTracking() })
+    }
+
+    private func currentStatus() -> CompanionStatus {
+        let status: WorkStatus = work.update.status
+        let titles: [WorkStatus: String] = [.idle: "Your next little break.", .working: "Codex is working.", .attention: "Codex is waiting.", .ready: "Codex is ready."]
+        let title: String = paused ? "Automatic games are paused." : titles[status]!
+        let detail: String
+        if paused { detail = "Open a saved puzzle anytime. Resume automatic games from the menu bar when you want them." }
+        else if routingDeferred && !work.tasks.isEmpty { detail = "Codex’s visible window couldn’t be located. Automatic opening will wait. You can open your puzzle here." }
+        else if status == .ready { detail = "Your work has finished. Open your saved puzzle and choose when to return." }
+        else if status == .idle { detail = "No Codex work is currently tracked. Open your saved puzzle, or send Codex a task after setup." }
+        else { detail = "Open your saved puzzle here, or keep working in Codex." }
+        return CompanionStatus(title: title, detail: detail, lastSignal: lastSignal, trackingProblem: trackingProblem, installationProblem: installationProblem)
     }
 
     private func resetWorkTracking() {
@@ -322,6 +341,7 @@ func runEstimate() throws {
               let identifier: NSNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { report(DisplayLayoutError.noDisplays); return }
         do {
             let area: DisplayArea = DisplayArea(id: identifier.uint32Value, frame: screen.frame, usableFrame: screen.visibleFrame)
+            routingDeferred = false
             placement = DisplayPlacement(mode: .single, hostID: area.id, target: area)
             if window == nil { try createWindow() }
             if !work.tasks.isEmpty { _ = work.present(); opening.presentManually(); persistWork() }
@@ -340,7 +360,27 @@ func runEstimate() throws {
         hide(true)
     }
 
-    @objc private func displaysChanged(_ notification: Notification) { reconcileDisplays() }
+    @objc private func displaysChanged(_ notification: Notification) {
+        let displays: [DisplayArea] = currentDisplayAreas()
+        let geometry: [DisplayGeometry] = displayGeometry(displays)
+        guard geometry != lastDisplayGeometry else {
+            refreshCompanionBounds(displays)
+            return
+        }
+        lastDisplayGeometry = geometry
+        reconcileDisplays()
+    }
+
+    /** Resizing the usable area must never replace a person's fullscreen intent or activate a window. */
+    private func refreshCompanionBounds(_ displays: [DisplayArea]) {
+        guard presentation.displayMode == .companion, presentation.phase == .windowed,
+              presentation.intent == .visible, let window, window.isVisible, let placement,
+              let target: DisplayArea = displays.first(where: { $0.id == placement.target.id }) else { return }
+        self.placement = DisplayPlacement(mode: .companion, hostID: placement.hostID, target: target)
+        window.minSize = NSSize(width: min(minimumWindowWidth, target.usableFrame.width), height: min(660, target.usableFrame.height))
+        if window.frame != target.usableFrame { window.setFrame(target.usableFrame, display: true) }
+        updateWeb()
+    }
     @objc private func activeSpaceChanged(_ notification: Notification) { if routingDeferred { reconcileDisplays() }; updateWeb() }
 
     private func reconcileDisplays() {
@@ -688,8 +728,24 @@ func runEstimate() throws {
         }
     }
 
+    /** A direct Ready-button activation affirms its exact notice even if an exposure callback is delayed. */
+    private func acknowledgeChosenCompletion(_ session: String, _ turn: String) {
+        guard window?.isVisible == true, window?.isMiniaturized == false,
+              work.tasks.isEmpty, work.update.notice == CompletionNotice(session: session, turn: turn) else {
+            logger.notice("event=ready_acknowledgment state=stale")
+            return
+        }
+        work.confirmCompletionVisible(session, turn)
+        work.acknowledgeVisibleCompletion(session, turn)
+        logger.notice("event=ready_acknowledged source=button session=\(session, privacy: .public) turn=\(turn, privacy: .public)")
+        persistWork()
+        updateWeb()
+        statusSurface.refresh(currentStatus())
+    }
+
     private func returnFromGame() {
         work.acknowledgeVisibleCompletions()
+        statusSurface.refresh(currentStatus())
         if presentation.displayMode == .companion { updateWeb(); focusHost() }
         else { opening.stay(); work.dismiss(); hide(true) }
         persistWork()
@@ -815,9 +871,11 @@ func runEstimate() throws {
             if !NSWorkspace.shared.open(url) { report(AntiBrainRotError.invalidInput("fact source could not open")) }
         case "acknowledge-ready":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion acknowledgement")); return }
-            work.acknowledgeVisibleCompletion(session, turn)
-            persistWork()
-            updateWeb()
+            acknowledgeChosenCompletion(session, turn)
+        case "return-ready":
+            guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion return")); return }
+            acknowledgeChosenCompletion(session, turn)
+            returnFromGame()
         case "ready-visible":
             guard let session: String = body["session"], let turn: String = body["turn"] else { report(AntiBrainRotError.invalidInput("completion receipt")); return }
             guard window?.isVisible == true, window?.isOnActiveSpace == true, window?.isMiniaturized == false, window?.occlusionState.contains(.visible) == true, presentation.intent == .visible, work.tasks.isEmpty, work.update.notice == CompletionNotice(session: session, turn: turn) else { logger.notice("event=ready_receipt state=stale"); return }

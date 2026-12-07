@@ -127,3 +127,17 @@ test("terminal/mixed status and visibility receipts follow the actual native sur
   const ready={...idle,status:"ready",notice:{session:"fixture",turn:"one"},pendingCount:1};app.bridge.update(ready);assert.equal(app.messages.filter(message=>message.action==="ready-visible").length,0);app.bridge.setSurfaceVisible(true);assert.equal(app.messages.filter(message=>message.action==="ready-visible").length,1);app.bridge.setSurfaceVisible(false);app.bridge.setSurfaceVisible(true);assert.equal(app.messages.filter(message=>message.action==="ready-visible").length,2);
   app.bridge.update(idle);assert.equal(app.find(".work-label").textContent,"No tracked Codex work");assert.equal(app.find(".ready-prompt").hidden,true);
 });
+
+
+test("Ready buttons bind their explicit action to the current completion without an exposure receipt", () => {
+  const app = harness(fixtures(), { read: new Set(), write: new Set() });
+  const notice = { session: "fixture", turn: "completed" };
+  app.bridge.update({ ...idle, status: "ready", notice, pendingCount: 1 });
+  assert.equal(app.messages.filter(message => message.action === "ready-visible").length, 0);
+  app.byText("Switch to Codex").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.messages.at(-1))), { action: "return-ready", ...notice });
+  app.byText("Keep playing").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.messages.at(-1))), { action: "acknowledge-ready", ...notice });
+  app.bridge.update(working);
+  assert.equal(app.find(".ready-prompt").hidden, true);
+});

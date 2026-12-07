@@ -6,7 +6,7 @@ import { parseGameKind, parseGameMode, parseRound, type GameMode, type RoundStat
 import { parseWorkUpdate, workLabel, type CompletionNotice, type GameUpdate } from "./work-state";
 import { localDay, parseStreak, recentDays, recordDay, streakSummary, type StreakLedger, type StreakSummary } from "./streaks";
 
-type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "ready-visible" | "open-source" | "toggle-video"; detail?: string; session?: string; turn?: string };
+type NativeMessage = { action: "dismiss" | "ready" | "error" | "fullscreen" | "escape" | "acknowledge-ready" | "return-ready" | "ready-visible" | "open-source" | "toggle-video"; detail?: string; session?: string; turn?: string };
 type NativeWindow = Window & { webkit?: { messageHandlers: { interlude: { postMessage: (message: NativeMessage) => void } } }; interlude?: { update: (update: GameUpdate) => void; setFullscreen: (active: boolean) => void; setDisplayMode: (mode: "single" | "companion") => void; setVideoVisible: (visible: boolean) => void; setSurfaceVisible: (visible: boolean) => void } };
 type RecoveryScreen = { title: string; description: string; actionLabel: string; action: () => void; backLabel: string; back: () => void };
 type StoredValue<T> = { key: string; label: string; parse: (raw: string | null) => T; accept: (value: T) => void; resetLabel: string; reset: () => void; back: () => void };
@@ -414,6 +414,12 @@ function keepPlaying(): void {
   control?.focus({ preventScroll: true });
 }
 
+function switchFromReady(): void {
+  const notice: CompletionNotice | null = workUpdate?.notice ?? null;
+  if (notice === null) { native({ action: "dismiss" }); return; }
+  native({ action: "return-ready", session: notice.session, turn: notice.turn });
+}
+
 function readyPrompt(): HTMLElement {
   const slot: HTMLElement = element("div", "ready-slot", "");
   const prompt: HTMLElement = element("aside", "ready-prompt", "");
@@ -423,7 +429,7 @@ function readyPrompt(): HTMLElement {
   copy.setAttribute("aria-live", "polite");
   copy.append(element("p", "ready-title", "Codex is ready"), element("p", "ready-question", "Want to switch back?"));
   const actions: HTMLElement = element("div", "ready-actions", "");
-  actions.append(button("Keep playing", "keep-playing", keepPlaying), button("Switch to Codex", "switch-ready", (): void => native({ action: "dismiss" })));
+  actions.append(button("Keep playing", "keep-playing", keepPlaying), button("Switch to Codex", "switch-ready", switchFromReady));
   prompt.append(copy, actions);
   slot.append(prompt);
   return slot;
